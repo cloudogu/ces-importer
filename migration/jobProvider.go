@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const jobName = "migration-job"
@@ -65,40 +66,6 @@ func createConfigVolumeMount(configMapName string) volumeMounts {
 	}
 }
 
-func createDoguVolumeMounts(volumeBasePath string, pvcList []doguPVC) volumeMounts {
-	volumes := make([]v1.Volume, 0, len(pvcList))
-	mounts := make([]v1.VolumeMount, 0, len(pvcList))
-
-	for _, pvc := range pvcList {
-		volumeName := fmt.Sprintf("%s-data", pvc.doguName)
-
-		volume := v1.Volume{
-			Name: volumeName,
-			VolumeSource: v1.VolumeSource{
-				PersistentVolumeClaim: &v1.PersistentVolumeClaimVolumeSource{
-					ClaimName: pvc.pvcName,
-					ReadOnly:  false,
-				},
-			},
-		}
-
-		volumes = append(volumes, volume)
-
-		mount := v1.VolumeMount{
-			Name:      volumeName,
-			MountPath: path.Join(volumeBasePath, pvc.doguName),
-			ReadOnly:  false,
-		}
-
-		mounts = append(mounts, mount)
-	}
-
-	return volumeMounts{
-		volumes: volumes,
-		mounts:  mounts,
-	}
-}
-
 func createSSHPrivateKeyMount(secretName, secretDataKey, privateSSHKeyPath string) volumeMounts {
 	permissions := int32(0400)
 	sshVolumeName := "ssh-private-key-volume"
@@ -131,10 +98,11 @@ func createSSHPrivateKeyMount(secretName, secretDataKey, privateSSHKeyPath strin
 	}
 }
 
-// createApiTlsCaMount creates a volume mount for the custom TLS CAs
+// createApiTlsCaMount creates a volume mount when a custom TLS CA is configured.
 func createApiTlsCaMount(cmName, caMountPath string) volumeMounts {
-	// permissions := int32(0400)
-	slog.Info(cmName)
+	if cmName == "" {
+		return volumeMounts{}
+	}
 	optional := true
 	caVolumeName := "tls-ca-volume"
 
@@ -180,13 +148,17 @@ type JobProviderDependencies struct {
 	APIConfig          configuration.API
 	APIKey             string
 	DoguVolumeBasePath string
-	PVCClient          pvcClient
+	TargetResources    client.Reader
+	TargetNamespace    string
 }
 
 func newJobProvider(deps JobProviderDependencies) (*jobProvider, error) {
 	jSpec, err := createJobSpec(deps.JobContainerConfig, deps.APIKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create specification for job: %w", err)
+	}
+	if deps.TargetResources == nil || deps.TargetNamespace == "" {
+		return nil, fmt.Errorf("job provider requires a Kubernetes reader and target namespace")
 	}
 
 	slog.Debug("Successfully created job specification")
@@ -195,7 +167,8 @@ func newJobProvider(deps JobProviderDependencies) (*jobProvider, error) {
 		jobSpec:            jSpec,
 		sshConfig:          deps.SSHConfig,
 		apiConfig:          deps.APIConfig,
-		pvcClient:          deps.PVCClient,
+		targetResources:    deps.TargetResources,
+		targetNamespace:    deps.TargetNamespace,
 		doguVolumeBasePath: deps.DoguVolumeBasePath,
 	}, nil
 }
@@ -325,7 +298,8 @@ func createContainerEnv(apiKey string) []v1.EnvVar {
 
 type jobProvider struct {
 	jobSpec
-	pvcClient
+	targetResources    client.Reader
+	targetNamespace    string
 	sshConfig          configuration.SSH
 	apiConfig          configuration.API
 	doguVolumeBasePath string
@@ -336,19 +310,16 @@ func (j jobProvider) createImportJob(ctx context.Context) (*batchv1.Job, error) 
 
 	backoffLimit := int32(0) // Allow no retries for the job before failing the job
 
-	pvcList, err := j.GetDoguVolumes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get dogu volumes: %w", err)
-	}
-
-	slog.Debug("Got dogu volumes", "volumeCount", len(pvcList))
-
 	jobConfigVolumeMount := createConfigVolumeMount(j.jobConfigMap)
-	doguVolumeMounts := createDoguVolumeMounts(j.doguVolumeBasePath, pvcList)
 	sshKeyVolumeMount := createSSHPrivateKeyMount(j.sshConfig.SecretName, j.sshConfig.SecretDataKey, j.sshConfig.PrivateSSHKeyPath)
 	tlsCAVolumeMount := createApiTlsCaMount(j.apiConfig.TLSCertificateConfigMapName, "/etc/custom-certs/exporter")
+	reservedMounts := collectVolumeMounts(jobConfigVolumeMount, sshKeyVolumeMount, tlsCAVolumeMount)
 
-	jobVolumeMounts := collectVolumeMounts(jobConfigVolumeMount, doguVolumeMounts, sshKeyVolumeMount, tlsCAVolumeMount)
+	volumes, mounts, err := DiscoverTargetPVCMounts(ctx, j.targetResources, j.targetNamespace, j.doguVolumeBasePath, reservedMounts.mounts)
+	if err != nil {
+		return nil, err
+	}
+	jobVolumeMounts := collectVolumeMounts(reservedMounts, volumeMounts{volumes: volumes, mounts: mounts})
 
 	unixTimeStr := strconv.FormatInt(time.Now().Unix(), 10)
 

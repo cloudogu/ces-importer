@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/configuration"
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
@@ -13,7 +14,7 @@ import (
 func TestNewJobProvider(t *testing.T) {
 	t.Run("should create job provider successfully", func(t *testing.T) {
 		// given
-		pvcClient := newMockPvcClient(t)
+		resources := newTargetReader(t)
 		deps := JobProviderDependencies{
 			JobContainerConfig: configuration.JobContainer{
 				JobConfigMap:      "test-config-map",
@@ -44,8 +45,9 @@ func TestNewJobProvider(t *testing.T) {
 				SecretName:        "test-secret",
 				SecretDataKey:     "test-key",
 			},
-			APIKey:    "test-api-key",
-			PVCClient: pvcClient,
+			APIKey:          "test-api-key",
+			TargetResources: resources,
+			TargetNamespace: testTargetNamespace,
 		}
 
 		// when
@@ -55,14 +57,13 @@ func TestNewJobProvider(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NotNil(t, provider)
 		assert.Equal(t, deps.SSHConfig, provider.sshConfig)
-		assert.Equal(t, pvcClient, provider.pvcClient)
+		assert.Equal(t, resources, provider.targetResources)
 		assert.Equal(t, "test-config-map", provider.jobConfigMap)
 		assert.Equal(t, "test-service-account", provider.serviceAccount)
 	})
 
 	t.Run("should return error when createJobSpec fails", func(t *testing.T) {
 		// given
-		pvcClient := newMockPvcClient(t)
 		deps := JobProviderDependencies{
 			JobContainerConfig: configuration.JobContainer{
 				JobConfigMap:      "test-config-map",
@@ -90,8 +91,7 @@ func TestNewJobProvider(t *testing.T) {
 				SecretName:        "test-secret",
 				SecretDataKey:     "test-key",
 			},
-			APIKey:    "test-api-key",
-			PVCClient: pvcClient,
+			APIKey: "test-api-key",
 		}
 
 		// when
@@ -105,14 +105,13 @@ func TestNewJobProvider(t *testing.T) {
 }
 
 func TestJobProvider_createImportJob(t *testing.T) {
-	t.Run("should create import job successfully", func(t *testing.T) {
+	t.Run("should create import job without a custom TLS CA", func(t *testing.T) {
 		// given
 		ctx := context.Background()
-		pvcClient := newMockPvcClient(t)
-		pvcClient.EXPECT().GetDoguVolumes(ctx).Return([]doguPVC{
-			{doguName: "jenkins", pvcName: "jenkins-data"},
-			{doguName: "cas", pvcName: "cas-data"},
-		}, nil)
+		resources := newTargetReader(t,
+			targetDogu("jenkins", "official/jenkins"), targetPVC("jenkins", nil),
+			targetDogu("cas", "official/cas"), targetPVC("cas", nil),
+		)
 
 		provider := jobProvider{
 			jobSpec: jobSpec{
@@ -125,7 +124,8 @@ func TestJobProvider_createImportJob(t *testing.T) {
 				serviceAccount:   "test-service-account",
 				hostNetwork:      true,
 			},
-			pvcClient: pvcClient,
+			targetResources: resources,
+			targetNamespace: testTargetNamespace,
 			sshConfig: configuration.SSH{
 				User:              "test-user",
 				PrivateSSHKeyPath: "/path/to/key",
@@ -150,8 +150,8 @@ func TestJobProvider_createImportJob(t *testing.T) {
 		assert.Equal(t, true, job.Spec.Template.Spec.HostNetwork)
 
 		// Verify that the volumes are set up correctly
-		assert.Equal(t, 5, len(job.Spec.Template.Spec.Volumes))                    // 1 config volume + 2 dogu volumes + 1 ssh key volume + 1 tls ca volume
-		assert.Equal(t, 5, len(job.Spec.Template.Spec.Containers[0].VolumeMounts)) // 1 config mount + 2 dogu mounts + 1 ssh key mount + 1 tls ca mount
+		assert.Len(t, job.Spec.Template.Spec.Volumes, 4)
+		assert.Len(t, job.Spec.Template.Spec.Containers[0].VolumeMounts, 4)
 
 		// Verify env for fqdn change is NOT set
 		assert.Equal(t, 1, len(job.Spec.Template.Spec.Containers[0].Env))
@@ -165,11 +165,10 @@ func TestJobProvider_createImportJob(t *testing.T) {
 		ctx = SetFinalMigration(ctx)
 		ctx = SetTriggerFQDNChange(ctx)
 
-		pvcClient := newMockPvcClient(t)
-		pvcClient.EXPECT().GetDoguVolumes(ctx).Return([]doguPVC{
-			{doguName: "jenkins", pvcName: "jenkins-data"},
-			{doguName: "cas", pvcName: "cas-data"},
-		}, nil)
+		resources := newTargetReader(t,
+			targetDogu("jenkins", "official/jenkins"), targetPVC("jenkins", nil),
+			targetDogu("cas", "official/cas"), targetPVC("cas", nil),
+		)
 
 		provider := jobProvider{
 			jobSpec: jobSpec{
@@ -181,7 +180,9 @@ func TestJobProvider_createImportJob(t *testing.T) {
 				jobConfigMap:     "test-config-map",
 				serviceAccount:   "test-service-account",
 			},
-			pvcClient: pvcClient,
+			targetResources: resources,
+			targetNamespace: testTargetNamespace,
+			apiConfig:       configuration.API{TLSCertificateConfigMapName: "test-ca"},
 			sshConfig: configuration.SSH{
 				User:              "test-user",
 				PrivateSSHKeyPath: "/path/to/key",
@@ -214,11 +215,10 @@ func TestJobProvider_createImportJob(t *testing.T) {
 		assert.Equal(t, "true", job.Spec.Template.Spec.Containers[0].Env[1].Value)
 	})
 
-	t.Run("should return error when GetDoguVolumes fails", func(t *testing.T) {
+	t.Run("should return error when Discovery cannot find an expected PVC", func(t *testing.T) {
 		// given
 		ctx := context.Background()
-		pvcClient := newMockPvcClient(t)
-		pvcClient.EXPECT().GetDoguVolumes(ctx).Return([]doguPVC{}, assert.AnError)
+		resources := newTargetReader(t, targetV3Dogu("nexus", "missing-claim"))
 
 		provider := jobProvider{
 			jobSpec: jobSpec{
@@ -230,7 +230,8 @@ func TestJobProvider_createImportJob(t *testing.T) {
 				jobConfigMap:     "test-config-map",
 				serviceAccount:   "test-service-account",
 			},
-			pvcClient: pvcClient,
+			targetResources: resources,
+			targetNamespace: testTargetNamespace,
 			sshConfig: configuration.SSH{
 				User:              "test-user",
 				PrivateSSHKeyPath: "/path/to/key",
@@ -245,7 +246,9 @@ func TestJobProvider_createImportJob(t *testing.T) {
 
 		// then
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to get dogu volumes")
+		assert.ErrorIs(t, err, discovery.ErrMissingClaim)
+		assert.ErrorContains(t, err, "nexus")
+		assert.ErrorContains(t, err, "missing-claim")
 		assert.Nil(t, job)
 	})
 }

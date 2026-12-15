@@ -11,6 +11,7 @@ require (
 	github.com/cloudogu/k8s-blueprint-lib/v3 v3.2.0
 	github.com/cloudogu/k8s-component-lib v1.14.0
 	github.com/cloudogu/k8s-dogu-lib/v2 v2.12.0
+	github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0
 	github.com/cloudogu/k8s-registry-lib v1.0.0
 	github.com/go-playground/locales v0.14.1
 	github.com/go-playground/universal-translator v0.18.1
@@ -29,7 +30,6 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cloudogu/k8s-dogu-lib/v3 v3.4.0 // indirect
 	github.com/cloudogu/retry-lib v0.1.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/docker/docker v28.5.2+incompatible // indirect

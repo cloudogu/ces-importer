@@ -19,6 +19,7 @@ import (
 	"github.com/cloudogu/k8s-registry-lib/dogu"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func main() {
@@ -69,7 +70,11 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	migrator, err := createMigrator(k8sClientSet, cfg, initLog, exportAPIService, systemInfoProvider)
+	targetResources, err := newDiscoveryReader(clusterConfig)
+	if err != nil {
+		panic(fmt.Errorf("failed to create target discovery reader: %w", err))
+	}
+	migrator, err := createMigrator(k8sClientSet, targetResources, cfg, initLog, exportAPIService, systemInfoProvider)
 	if err != nil {
 		panic(fmt.Errorf("failed to create migrator: %w", err))
 	}
@@ -109,7 +114,7 @@ func main() {
 	slog.Info("exiting")
 }
 
-func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
+func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Reader, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
 	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
 
 	jobService, err := migration.NewJobService(migration.JobServiceDependencies{
@@ -119,7 +124,8 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 			APIConfig:          cfg.API,
 			APIKey:             cfg.API.ExporterApiKey,
 			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
-			PVCClient:          migration.NewPVCGetter(k8sClientSet.Pvc),
+			TargetResources:    targetResources,
+			TargetNamespace:    cfg.General.Namespace,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
