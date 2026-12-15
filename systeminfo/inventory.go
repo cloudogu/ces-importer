@@ -10,17 +10,7 @@ import (
 
 	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/migration"
-	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
-	doguv3 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
-	appsv1 "k8s.io/api/apps/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/rest"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-type sourceResourceReader interface {
-	GetResources(context.Context) ([]discovery.Resource, error)
-}
 
 type inventoryValidator struct {
 	source func(context.Context) ([]discovery.Resource, error)
@@ -29,26 +19,14 @@ type inventoryValidator struct {
 
 // NewMultinodeValidator adds the required inventory check when the source is
 // Multinode. Classic sources continue to use only the system information.
-func NewMultinodeValidator(excludedDogus []string, source sourceResourceReader, config *rest.Config, namespace string) (*Validator, error) {
-	scheme := runtime.NewScheme()
-	schemeBuilder := runtime.NewSchemeBuilder(doguv3.AddToScheme, componentv1.AddToScheme, appsv1.AddToScheme)
-	if err := schemeBuilder.AddToScheme(scheme); err != nil {
-		return nil, fmt.Errorf("register target discovery resources: %w", err)
-	}
-	resources, err := client.New(config, client.Options{Scheme: scheme})
-	if err != nil {
-		return nil, fmt.Errorf("create target discovery reader: %w", err)
-	}
-	reader := discovery.New(resources)
+func NewMultinodeValidator(excludedDogus []string, source, target func(context.Context) ([]discovery.Resource, error)) *Validator {
 	return &Validator{
 		excludedDogus: excludedDogus,
 		inventory: &inventoryValidator{
-			source: source.GetResources,
-			target: func(ctx context.Context) ([]discovery.Resource, error) {
-				return reader.Resources(ctx, namespace, nil)
-			},
+			source: source,
+			target: target,
 		},
-	}, nil
+	}
 }
 
 func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, importerInfo *migration.SystemInfo) error {

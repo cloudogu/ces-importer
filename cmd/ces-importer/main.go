@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/api/exporter"
 	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
@@ -16,9 +17,15 @@ import (
 	"github.com/cloudogu/ces-importer/mail"
 	"github.com/cloudogu/ces-importer/migration"
 	"github.com/cloudogu/ces-importer/systeminfo"
+	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
+	doguv3 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
 	"github.com/cloudogu/k8s-registry-lib/dogu"
 	"github.com/cloudogu/k8s-registry-lib/repository"
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func main() {
@@ -69,10 +76,11 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	systemInfoValidator, err := systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, exportAPIService.SystemInfoService, clusterConfig, cfg.Namespace)
+	targetInventory, err := newTargetInventoryReader(clusterConfig, cfg.Namespace)
 	if err != nil {
-		panic(fmt.Errorf("failed to create systemInfo validator: %w", err))
+		panic(fmt.Errorf("failed to initialize target inventory: %w", err))
 	}
+	systemInfoValidator := systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, exportAPIService.GetResources, targetInventory)
 
 	migrator, err := createMigrator(k8sClientSet, cfg, initLog, exportAPIService, systemInfoProvider, systemInfoValidator)
 	if err != nil {
@@ -112,6 +120,22 @@ func main() {
 	}
 
 	slog.Info("exiting")
+}
+
+func newTargetInventoryReader(config *rest.Config, namespace string) (func(context.Context) ([]discovery.Resource, error), error) {
+	scheme := runtime.NewScheme()
+	schemeBuilder := runtime.NewSchemeBuilder(doguv3.AddToScheme, componentv1.AddToScheme, appsv1.AddToScheme)
+	if err := schemeBuilder.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("register target discovery resources: %w", err)
+	}
+	resources, err := client.New(config, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, fmt.Errorf("create target discovery client: %w", err)
+	}
+	reader := discovery.New(resources)
+	return func(ctx context.Context) ([]discovery.Resource, error) {
+		return reader.Resources(ctx, namespace, nil)
+	}, nil
 }
 
 func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider, systemInfoValidator migration.SystemInfoValidator) (*migration.Migrator, error) {

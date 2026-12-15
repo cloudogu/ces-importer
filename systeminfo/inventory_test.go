@@ -62,10 +62,7 @@ func TestMultinodeSystemEquality(t *testing.T) {
 		{name: "missing inventory", target: empty, wantErrors: []string{"source resource inventory must be an array"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			validator := &Validator{excludedDogus: tc.excluded, inventory: &inventoryValidator{
-				source: fixedInventory(tc.source, nil),
-				target: fixedInventory(tc.target, nil),
-			}}
+			validator := NewMultinodeValidator(tc.excluded, fixedInventory(tc.source, nil), fixedInventory(tc.target, nil))
 			source := &migration.SystemInfo{IsMultinode: true, Components: []migration.Component{{Name: "core", Version: "1.0.0"}}}
 			target := &migration.SystemInfo{
 				Dogus:      []migration.Dogu{{Name: "legacy", Version: "old"}},
