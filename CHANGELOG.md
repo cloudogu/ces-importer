@@ -5,7 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- [#157] validator for dogu v3
 
+[#157] use the new dogu v3 validator for dogu v2
+### Changed
+- 
 ## [v2.4.1] - 2026-11-10
 
 ### Security
