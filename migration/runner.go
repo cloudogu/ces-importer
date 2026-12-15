@@ -113,8 +113,9 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	slog.Debug("Starting migration", "finalMigration", isFinalMigration)
 
 	startTime := time.Now()
+	skipRestore := false
 	defer func() {
-		err = m.cleanup(ctx, startTime, isFinalMigration, err, recover())
+		err = m.cleanup(ctx, startTime, isFinalMigration, skipRestore, err, recover())
 	}()
 
 	err = m.exportModeValidator.Validate(ctx)
@@ -126,6 +127,8 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to get system-info from exporter: %w", err)
 	}
+	// An inventory failure must leave the target workloads in their current state.
+	skipRestore = exporterInfo.IsMultinode
 
 	importerInfo, err := m.systemInfoProvider.GetImporterSystemInfo(ctx)
 	if err != nil {
@@ -136,6 +139,7 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to validate system info: %w", err)
 	}
+	skipRestore = false
 
 	err = m.blueprintStopper.StopBlueprint(ctx)
 	if err != nil {
@@ -167,7 +171,7 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	return
 }
 
-func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigration bool, runError error, runPanic any) error {
+func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigration, skipRestore bool, runError error, runPanic any) error {
 	retError := runError
 	if runError != nil {
 		slog.Error(fmt.Sprintf("migration failed: %s", runError.Error()))
@@ -176,21 +180,23 @@ func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigra
 		slog.Error(fmt.Sprintf("migration failed: %s", runPanic))
 	}
 
-	if (runError != nil || runPanic != nil) && isFinalMigration {
-		if err := m.maintenanceModeHandler.Disable(ctx); err != nil {
-			retError = errors.Join(runError, err)
-			slog.Error(fmt.Sprintf("failed to disabled maintenance mode: %v", err))
+	if !skipRestore {
+		if (runError != nil || runPanic != nil) && isFinalMigration {
+			if err := m.maintenanceModeHandler.Disable(ctx); err != nil {
+				retError = errors.Join(runError, err)
+				slog.Error(fmt.Sprintf("failed to disabled maintenance mode: %v", err))
+			}
 		}
-	}
 
-	if err := m.doguStarter.StartAll(ctx); err != nil {
-		retError = errors.Join(runError, err)
-		slog.Error(fmt.Sprintf("failed to start all dogus: %s", err.Error()))
-	}
+		if err := m.doguStarter.StartAll(ctx); err != nil {
+			retError = errors.Join(runError, err)
+			slog.Error(fmt.Sprintf("failed to start all dogus: %s", err.Error()))
+		}
 
-	if err := m.blueprintStarter.StartBlueprint(ctx); err != nil {
-		retError = errors.Join(runError, err)
-		slog.Error(fmt.Sprintf("failed to start blueprint: %s", err.Error()))
+		if err := m.blueprintStarter.StartBlueprint(ctx); err != nil {
+			retError = errors.Join(runError, err)
+			slog.Error(fmt.Sprintf("failed to start blueprint: %s", err.Error()))
+		}
 	}
 
 	endTime := time.Now()

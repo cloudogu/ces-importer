@@ -36,6 +36,12 @@ func TestGetSystemInfo(t *testing.T) {
 					},
 				},
 				Status: doguv2.DoguStatus{},
+			}, {
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "modern",
+					Annotations: map[string]string{"k8s.cloudogu.com/v3beta1-doguApiVersion": "v3"},
+				},
+				Spec: doguv2.DoguSpec{Resources: doguv2.DoguResources{DataVolumeSize: "invalid"}},
 			}},
 		}
 		dogus.EXPECT().List(mock.Anything, mock.Anything).Return(&doguList, nil)
@@ -64,9 +70,10 @@ func TestGetSystemInfo(t *testing.T) {
 			componentLister: components,
 			doguLister:      dogus,
 		}
-		_, err := mockProvider.GetImporterSystemInfo(context.Background())
+		info, err := mockProvider.GetImporterSystemInfo(context.Background())
 
 		require.NoError(t, err)
+		require.Len(t, info.Dogus, 1)
 	})
 	t.Run("should not be able to get dogus", func(t *testing.T) {
 		// dogus

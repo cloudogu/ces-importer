@@ -7,6 +7,7 @@ import (
 	"github.com/cloudogu/ces-importer/migration"
 	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
 	doguv2 "github.com/cloudogu/k8s-dogu-lib/v2/api/v2"
+	dogucompat "github.com/cloudogu/k8s-dogu-lib/v3/api/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -45,6 +46,10 @@ func (s *Provider) GetImporterSystemInfo(ctx context.Context) (*migration.System
 	}
 	var systemInfoDogus []migration.Dogu
 	for _, d := range dogus.Items {
+		view := dogucompat.Dogu{ObjectMeta: d.ObjectMeta}
+		if !view.IsV2() {
+			continue
+		}
 		vol, err := d.GetMinDataVolumeSize()
 		if err != nil {
 			return nil, fmt.Errorf("could not get minDataVolumeSize for dogu: %w", err)

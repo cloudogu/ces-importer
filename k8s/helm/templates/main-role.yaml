@@ -77,6 +77,13 @@ rules:
       - components
     verbs:
       - list
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+      - statefulsets
+    verbs:
+      - list
     # allow creating / deleting backup schedules
   - apiGroups:
       - k8s.cloudogu.com
