@@ -21,21 +21,22 @@ func TestMigrator_RunMigration(t *testing.T) {
 		Dogus: []Dogu{{Name: "importer/dogu"}},
 	}
 
-	t.Run("should run delta migration", func(t *testing.T) {
+	t.Run("should run and restore workloads after successful Multinode validation", func(t *testing.T) {
 		testCtx := context.Background()
+		multinodeExporterInfo := &SystemInfo{IsMultinode: true, Dogus: exporterInfo.Dogus}
 
 		mExportModeValidator := NewMockExportModeValidator(t)
 		mExportModeValidator.EXPECT().Validate(testCtx).Return(nil)
 
 		mSystemInfoProvider := NewMockSystemInfoProvider(t)
-		mSystemInfoProvider.EXPECT().GetExporterSystemInfo(testCtx).Return(exporterInfo, nil)
+		mSystemInfoProvider.EXPECT().GetExporterSystemInfo(testCtx).Return(multinodeExporterInfo, nil)
 		mSystemInfoProvider.EXPECT().GetImporterSystemInfo(testCtx).Return(importerInfo, nil)
 
 		mSystemInfoValidator := NewMockSystemInfoValidator(t)
-		mSystemInfoValidator.EXPECT().Validate(testCtx, exporterInfo, importerInfo).Return(nil)
+		mSystemInfoValidator.EXPECT().Validate(testCtx, multinodeExporterInfo, importerInfo).Return(nil)
 
 		mDoguVolumeResizer := NewMockDoguVolumeResizer(t)
-		mDoguVolumeResizer.EXPECT().ResizeDogusIfNeeded(testCtx, exporterInfo.Dogus, importerInfo.Dogus).Return(nil)
+		mDoguVolumeResizer.EXPECT().ResizeDogusIfNeeded(testCtx, multinodeExporterInfo.Dogus, importerInfo.Dogus).Return(nil)
 
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
@@ -839,11 +840,14 @@ func TestNewMigrator(t *testing.T) {
 
 func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 	for _, variant := range []struct {
-		name  string
-		final bool
+		name              string
+		final             bool
+		importerInfoError error
+		wantError         string
 	}{
-		{name: "test migration"},
-		{name: "final migration", final: true},
+		{name: "test migration with inventory failure", wantError: "failed to validate system info"},
+		{name: "final migration with inventory failure", final: true, wantError: "failed to validate system info"},
+		{name: "final migration with target system-info failure", final: true, importerInfoError: assert.AnError, wantError: "failed to get system-info from importer"},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -857,9 +861,11 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 			exportMode.EXPECT().Validate(ctx).Return(nil)
 			provider := NewMockSystemInfoProvider(t)
 			provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
-			provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+			provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, variant.importerInfoError)
 			validator := NewMockSystemInfoValidator(t)
-			validator.EXPECT().Validate(ctx, source, target).Return(assert.AnError)
+			if variant.importerInfoError == nil {
+				validator.EXPECT().Validate(ctx, source, target).Return(assert.AnError)
+			}
 			mailSender := NewMockMailSender(t)
 			mailSender.EXPECT().Send(ctx, variant.final, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			blueprintStopper := NewMockBlueprintStopper(t)
@@ -882,7 +888,9 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 				LogInitializerFunc:     func() error { return nil },
 			})
 
-			require.ErrorIs(t, m.RunMigration(ctx), assert.AnError)
+			err := m.RunMigration(ctx)
+			require.ErrorIs(t, err, assert.AnError)
+			require.ErrorContains(t, err, variant.wantError)
 			blueprintStopper.AssertNotCalled(t, "StopBlueprint", ctx)
 			doguStopper.AssertNotCalled(t, "StopAll", ctx)
 			resizer.AssertNotCalled(t, "ResizeDogusIfNeeded", ctx, mock.Anything, mock.Anything)

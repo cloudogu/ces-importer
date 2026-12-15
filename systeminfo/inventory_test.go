@@ -95,6 +95,60 @@ func TestInventorySourceSelection(t *testing.T) {
 	validator.inventory.target = fixedInventory(nil, errors.New("list Deployments: forbidden"))
 	require.ErrorContains(t, validator.Validate(t.Context(), &migration.SystemInfo{IsMultinode: true}, &migration.SystemInfo{}),
 		"read target resource inventory: list Deployments: forbidden")
+
+	require.ErrorContains(t, NewValidator(nil).Validate(t.Context(), &migration.SystemInfo{IsMultinode: true}, &migration.SystemInfo{}),
+		"resource inventory is required for a Multinode source")
+}
+
+func TestMultinodeSystemEqualityRejectsInvalidInventoryRecords(t *testing.T) {
+	modern := inventoryDogu("modern", "1.0.0")
+	legacy := discovery.Resource{
+		Owner:    discovery.Owner{Type: discovery.OwnerDogu, Name: "legacy", Category: discovery.DoguV2},
+		DoguName: "official/legacy",
+		Version:  "1.0.0",
+	}
+	component := discovery.Resource{
+		Owner:   discovery.Owner{Type: discovery.OwnerComponent, Name: "modern", Category: discovery.Component},
+		Version: "1.0.0",
+	}
+	for _, tc := range []struct {
+		name           string
+		source, target []discovery.Resource
+		wantError      string
+	}{
+		{name: "unknown owner type", source: []discovery.Resource{
+			{Owner: discovery.Owner{Type: "service", Name: "modern", Category: discovery.DoguV3}, Version: "1.0.0"},
+		}, wantError: `source inventory has invalid resource identity "service" "modern"`},
+		{name: "duplicate owner across categories", source: []discovery.Resource{modern, {
+			Owner: discovery.Owner{Type: discovery.OwnerDogu, Name: modern.Name, Category: discovery.DoguV2}, Version: modern.Version, DoguName: "official/modern",
+		}}, wantError: `source inventory contains duplicate dogu "modern"`},
+		{name: "missing version", source: []discovery.Resource{inventoryDogu("modern", "")},
+			wantError: `source dogu "modern" has no version`},
+		{name: "component with Dogu category", source: []discovery.Resource{{
+			Owner: discovery.Owner{Type: discovery.OwnerComponent, Name: "core", Category: discovery.DoguV2}, Version: "1.0.0",
+		}}, wantError: `source component "core" has invalid inventory category "doguv2"`},
+		{name: "legacy Dogu without a comparison name", source: []discovery.Resource{{Owner: legacy.Owner, Version: legacy.Version}},
+			wantError: `source V2 dogu "legacy" has no doguName`},
+		{name: "legacy Dogus with duplicate normalized names", source: []discovery.Resource{legacy, {
+			Owner: discovery.Owner{Type: discovery.OwnerDogu, Name: "other", Category: discovery.DoguV2}, Version: legacy.Version, DoguName: "premium/legacy",
+		}}, wantError: `source V2 dogu "other" has an ambiguous normalized name "legacy"`},
+		{name: "unsupported Dogu category", source: []discovery.Resource{{
+			Owner: discovery.Owner{Type: discovery.OwnerDogu, Name: "modern", Category: "doguv4"}, Version: "1.0.0",
+		}}, wantError: `source dogu "modern" has invalid inventory category "doguv4"`},
+		{name: "missing workload name", source: []discovery.Resource{inventoryDogu("modern", "1.0.0", inventoryWorkload("", 1))},
+			wantError: `source V3 dogu "modern" has invalid workload identity "Deployment" ""`},
+		{name: "Dogu and component can have the same owner name", source: []discovery.Resource{modern, component}, target: []discovery.Resource{modern}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validator := NewMultinodeValidator(nil, fixedInventory(tc.source, nil), fixedInventory(tc.target, nil))
+			err := validator.Validate(t.Context(), &migration.SystemInfo{IsMultinode: true}, &migration.SystemInfo{})
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+		})
+	}
 }
 
 func inventoryDogu(name, version string, workloads ...discovery.ResourceWorkload) discovery.Resource {

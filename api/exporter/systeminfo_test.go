@@ -68,6 +68,20 @@ func TestSystemInfoClient_GetResources(t *testing.T) {
 		require.ErrorIs(t, err, assert.AnError)
 		assert.ErrorContains(t, err, "GET /v2/resources")
 	})
+
+	t.Run("rejects a malformed workload replica count", func(t *testing.T) {
+		api := newMockApiClient(t)
+		api.EXPECT().DoGetRequest(testCtx, "/v2/resources").Return([]byte(`[
+			{"ownerType":"dogu","ownerName":"modern","category":"doguv3",
+			 "workloads":[{"kind":"Deployment","name":"modern","desiredReplicas":"two"}]}
+		]`), nil)
+
+		resources, err := NewSystemInfoService(api).GetResources(testCtx)
+
+		require.ErrorContains(t, err, "decode /v2/resources")
+		require.ErrorContains(t, err, "desiredReplicas")
+		require.Nil(t, resources)
+	})
 }
 
 func TestSystemInfoClient_GetSystemInfo(t *testing.T) {

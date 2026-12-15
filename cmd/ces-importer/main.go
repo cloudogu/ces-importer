@@ -76,11 +76,10 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	targetInventory, err := newTargetInventoryReader(clusterConfig, cfg.Namespace)
+	systemInfoValidator, err := newSystemInfoValidator(clusterConfig, cfg.General, exportAPIService.SystemInfoService)
 	if err != nil {
 		panic(fmt.Errorf("failed to initialize target inventory: %w", err))
 	}
-	systemInfoValidator := systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, exportAPIService.GetResources, targetInventory)
 
 	migrator, err := createMigrator(k8sClientSet, cfg, initLog, exportAPIService, systemInfoProvider, systemInfoValidator)
 	if err != nil {
@@ -120,6 +119,14 @@ func main() {
 	}
 
 	slog.Info("exiting")
+}
+
+func newSystemInfoValidator(config *rest.Config, cfg configuration.General, source *exporter.SystemInfoService) (*systeminfo.Validator, error) {
+	targetInventory, err := newTargetInventoryReader(config, cfg.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	return systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, source.GetResources, targetInventory), nil
 }
 
 func newTargetInventoryReader(config *rest.Config, namespace string) (func(context.Context) ([]discovery.Resource, error), error) {
