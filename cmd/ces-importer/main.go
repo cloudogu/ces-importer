@@ -69,7 +69,7 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	systemInfoValidator, err := systeminfo.NewMultinodeValidator(cfg.General.ExcludedDogus, exportAPIService.SystemInfoService, clusterConfig, cfg.General.Namespace)
+	systemInfoValidator, err := systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, exportAPIService.SystemInfoService, clusterConfig, cfg.Namespace)
 	if err != nil {
 		panic(fmt.Errorf("failed to create systemInfo validator: %w", err))
 	}
