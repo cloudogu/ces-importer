@@ -51,7 +51,7 @@ func main() {
 		cfg.API,
 	)
 
-	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.General.Namespace)
+	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.Namespace)
 	if err != nil {
 		panic(fmt.Errorf("failed to create clients for kubernetes: %v", err))
 	}
@@ -125,7 +125,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Rea
 			APIKey:             cfg.API.ExporterApiKey,
 			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
 			TargetResources:    targetResources,
-			TargetNamespace:    cfg.General.Namespace,
+			TargetNamespace:    cfg.Namespace,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
@@ -142,7 +142,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Rea
 
 	exportModeValidator := migration.NewExportModeValidatorApiClient(exportAPIService.ExportModeService)
 
-	systemInfoValidator := systeminfo.NewValidator(cfg.General.ExcludedDogus)
+	systemInfoValidator := systeminfo.NewValidator(cfg.ExcludedDogus)
 
 	doguDescriptorRepo := dogu.NewLocalDoguDescriptorRepository(k8sClientSet.ConfigMap)
 
