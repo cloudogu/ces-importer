@@ -19,6 +19,7 @@ import (
 	"github.com/cloudogu/k8s-registry-lib/dogu"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func main() {
@@ -50,7 +51,7 @@ func main() {
 		cfg.API,
 	)
 
-	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.General.Namespace)
+	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.Namespace)
 	if err != nil {
 		panic(fmt.Errorf("failed to create clients for kubernetes: %v", err))
 	}
@@ -69,7 +70,11 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	migrator, err := createMigrator(k8sClientSet, cfg, initLog, exportAPIService, systemInfoProvider)
+	targetResources, err := newDiscoveryClient(clusterConfig)
+	if err != nil {
+		panic(fmt.Errorf("failed to create target discovery client: %w", err))
+	}
+	migrator, err := createMigrator(k8sClientSet, targetResources, cfg, initLog, exportAPIService, systemInfoProvider)
 	if err != nil {
 		panic(fmt.Errorf("failed to create migrator: %w", err))
 	}
@@ -109,7 +114,7 @@ func main() {
 	slog.Info("exiting")
 }
 
-func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
+func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Client, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
 	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
 
 	jobService, err := migration.NewJobService(migration.JobServiceDependencies{
@@ -119,7 +124,8 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 			APIConfig:          cfg.API,
 			APIKey:             cfg.API.ExporterApiKey,
 			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
-			PVCClient:          migration.NewPVCGetter(k8sClientSet.Pvc),
+			TargetResources:    targetResources,
+			TargetNamespace:    cfg.Namespace,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
@@ -136,25 +142,23 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 
 	exportModeValidator := migration.NewExportModeValidatorApiClient(exportAPIService.ExportModeService)
 
-	systemInfoValidator := systeminfo.NewValidator(cfg.General.ExcludedDogus)
+	systemInfoValidator := systeminfo.NewValidator(cfg.ExcludedDogus)
 
 	doguDescriptorRepo := dogu.NewLocalDoguDescriptorRepository(k8sClientSet.ConfigMap)
 
 	doguVolumeResizer := systeminfo.NewDoguVolumeResizer(k8sClientSet.Dogu, k8sClientSet.Pvc, doguDescriptorRepo, cfg.ExcludedDogus)
 
-	globalConfig := repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap)
-
 	mailSender, err := mail.CreateSender(
 		cfg.Smtp,
 		cfg.ExporterHost,
 		[]string{logging.PathAppLogFile},
-		globalConfig,
+		repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error creating mailSender: %w", err)
 	}
 
-	deps := migration.MigratorDependencies{
+	return migration.NewMigrator(migration.MigratorDependencies{
 		ExportModeValidator:    exportModeValidator,
 		SystemInfoProvider:     systemInfoProvider,
 		SystemInfoValidator:    systemInfoValidator,
@@ -163,11 +167,10 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 		JobRunner:              jobService,
 		DoguStopper:            k8sClientSet.DoguControl,
 		DoguStarter:            k8sClientSet.DoguControl,
+		ComponentController:    importer.NewComponentControl(targetResources, cfg.Namespace),
 		BlueprintStopper:       k8sClientSet.BlueprintControl,
 		BlueprintStarter:       k8sClientSet.BlueprintControl,
 		MailSender:             mailSender,
 		LogInitializerFunc:     initLog,
-	}
-
-	return migration.NewMigrator(deps), nil
+	}), nil
 }

@@ -39,6 +39,20 @@ rules:
       - pods/log
     verbs:
       - get
+  # Discover target PVCs and scale component workloads during migration.
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - statefulsets
+    verbs:
+      - get
+      - list
+      - patch
+  - apiGroups: ["apps"]
+    resources:
+      - replicasets
+    verbs:
+      - get
   - apiGroups:
       - k8s.cloudogu.com
     resources:
