@@ -47,7 +47,13 @@ func TestMigrator_RunMigration(t *testing.T) {
 		mlogIntializer.EXPECT().Execute().Return(nil)
 
 		mJobRunner := NewMockJobRunner(t)
-		mJobRunner.EXPECT().Run(testCtx).Return(nil)
+		runJob := mJobRunner.EXPECT().Run(testCtx).Return(nil)
+
+		componentStopper := NewMockDoguStopper(t)
+		stopComponents := componentStopper.EXPECT().StopAll(testCtx).Return(nil)
+		componentStarter := NewMockDoguStarter(t)
+		startComponents := componentStarter.EXPECT().StartAll(mock.Anything).Return(nil)
+		mock.InOrder(stopComponents.Call, runJob.Call, startComponents.Call)
 
 		mDoguStopper := NewMockDoguStopper(t)
 		mDoguStopper.EXPECT().StopAll(testCtx).Return(nil)
@@ -71,9 +77,13 @@ func TestMigrator_RunMigration(t *testing.T) {
 			jobRunner:              mJobRunner,
 			doguStopper:            mDoguStopper,
 			doguStarter:            mDoguStarter,
-			blueprintStarter:       mBlueprintStarter,
-			blueprintStopper:       mBlueprintStopper,
-			initializeLogger:       mlogIntializer.Execute,
+			componentController: struct {
+				DoguStopper
+				DoguStarter
+			}{componentStopper, componentStarter},
+			blueprintStarter: mBlueprintStarter,
+			blueprintStopper: mBlueprintStopper,
+			initializeLogger: mlogIntializer.Execute,
 		}
 
 		err := m.RunMigration(testCtx)
@@ -874,11 +884,15 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 			jobRunner := NewMockJobRunner(t)
 
 			m := NewMigrator(MigratorDependencies{
-				ExportModeValidator:    exportMode,
-				SystemInfoProvider:     provider,
-				SystemInfoValidator:    validator,
-				BlueprintStopper:       blueprintStopper,
-				DoguStopper:            doguStopper,
+				ExportModeValidator: exportMode,
+				SystemInfoProvider:  provider,
+				SystemInfoValidator: validator,
+				BlueprintStopper:    blueprintStopper,
+				DoguStopper:         doguStopper,
+				ComponentController: struct {
+					DoguStopper
+					DoguStarter
+				}{NewMockDoguStopper(t), NewMockDoguStarter(t)},
 				DoguVolumeResizer:      resizer,
 				JobRunner:              jobRunner,
 				DoguStarter:            NewMockDoguStarter(t),

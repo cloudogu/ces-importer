@@ -58,8 +58,9 @@ func targetInventoryServer(t *testing.T) *httptest.Server {
 func TestTargetInventoryReaderUsesConfiguredNamespace(t *testing.T) {
 	server := targetInventoryServer(t)
 
-	read, err := newTargetInventoryReader(&rest.Config{Host: server.URL}, "target")
+	targetResources, err := newDiscoveryClient(&rest.Config{Host: server.URL})
 	require.NoError(t, err)
+	read := newTargetInventoryReader(targetResources, "target")
 	resources, err := read(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []discovery.Resource{{
@@ -73,15 +74,14 @@ func TestTargetInventoryReaderUsesConfiguredNamespace(t *testing.T) {
 	}}, resources)
 }
 
-func TestSystemInfoValidatorReportsInvalidTargetTLSConfiguration(t *testing.T) {
-	validator, err := newSystemInfoValidator(&rest.Config{
+func TestDiscoveryClientReportsInvalidTargetTLSConfiguration(t *testing.T) {
+	targetResources, err := newDiscoveryClient(&rest.Config{
 		Host:            "https://127.0.0.1",
 		TLSClientConfig: rest.TLSClientConfig{CAFile: filepath.Join(t.TempDir(), "missing-ca.pem")},
-	}, configuration.General{Namespace: "target"}, nil)
+	})
 
-	require.ErrorContains(t, err, "create target discovery client")
 	require.ErrorContains(t, err, "missing-ca.pem")
-	require.Nil(t, validator)
+	require.Nil(t, targetResources)
 }
 
 func TestSystemInfoValidatorUsesExporterAndTargetInventories(t *testing.T) {
@@ -104,13 +104,13 @@ func TestSystemInfoValidatorUsesExporterAndTargetInventories(t *testing.T) {
 	importerInfo := &migration.SystemInfo{}
 
 	cfg := configuration.General{Namespace: "target"}
-	validator, err := newSystemInfoValidator(&rest.Config{Host: target.URL}, cfg, service)
+	targetResources, err := newDiscoveryClient(&rest.Config{Host: target.URL})
 	require.NoError(t, err)
+	validator := newSystemInfoValidator(targetResources, cfg, service)
 	require.ErrorContains(t, validator.Validate(t.Context(), exporterInfo, importerInfo),
 		`V3 dogu "modern-cr" workload Deployment "modern-web" desired replica count differs: source 2, target 0`)
 
 	cfg.ExcludedDogus = []string{"official/modern"}
-	validator, err = newSystemInfoValidator(&rest.Config{Host: target.URL}, cfg, service)
-	require.NoError(t, err)
+	validator = newSystemInfoValidator(targetResources, cfg, service)
 	require.NoError(t, validator.Validate(t.Context(), exporterInfo, importerInfo))
 }

@@ -17,13 +17,8 @@ import (
 	"github.com/cloudogu/ces-importer/mail"
 	"github.com/cloudogu/ces-importer/migration"
 	"github.com/cloudogu/ces-importer/systeminfo"
-	componentv1 "github.com/cloudogu/k8s-component-lib/api/v1"
-	doguv3 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
 	"github.com/cloudogu/k8s-registry-lib/dogu"
 	"github.com/cloudogu/k8s-registry-lib/repository"
-	appsv1 "k8s.io/api/apps/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -57,7 +52,7 @@ func main() {
 		cfg.API,
 	)
 
-	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.General.Namespace)
+	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.Namespace)
 	if err != nil {
 		panic(fmt.Errorf("failed to create clients for kubernetes: %v", err))
 	}
@@ -76,12 +71,11 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	systemInfoValidator, err := newSystemInfoValidator(clusterConfig, cfg.General, exportAPIService.SystemInfoService)
+	targetResources, err := newDiscoveryClient(clusterConfig)
 	if err != nil {
-		panic(fmt.Errorf("failed to initialize target inventory: %w", err))
+		panic(fmt.Errorf("failed to create target discovery client: %w", err))
 	}
-
-	migrator, err := createMigrator(k8sClientSet, cfg, initLog, exportAPIService, systemInfoProvider, systemInfoValidator)
+	migrator, err := createMigrator(k8sClientSet, targetResources, cfg, initLog, exportAPIService, systemInfoProvider)
 	if err != nil {
 		panic(fmt.Errorf("failed to create migrator: %w", err))
 	}
@@ -121,31 +115,18 @@ func main() {
 	slog.Info("exiting")
 }
 
-func newSystemInfoValidator(config *rest.Config, cfg configuration.General, source *exporter.SystemInfoService) (*systeminfo.Validator, error) {
-	targetInventory, err := newTargetInventoryReader(config, cfg.Namespace)
-	if err != nil {
-		return nil, err
-	}
-	return systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, source.GetResources, targetInventory), nil
+func newSystemInfoValidator(targetResources client.Reader, cfg configuration.General, source *exporter.SystemInfoService) *systeminfo.Validator {
+	return systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, source.GetResources, newTargetInventoryReader(targetResources, cfg.Namespace))
 }
 
-func newTargetInventoryReader(config *rest.Config, namespace string) (func(context.Context) ([]discovery.Resource, error), error) {
-	scheme := runtime.NewScheme()
-	schemeBuilder := runtime.NewSchemeBuilder(doguv3.AddToScheme, componentv1.AddToScheme, appsv1.AddToScheme)
-	if err := schemeBuilder.AddToScheme(scheme); err != nil {
-		return nil, fmt.Errorf("register target discovery resources: %w", err)
-	}
-	resources, err := client.New(config, client.Options{Scheme: scheme})
-	if err != nil {
-		return nil, fmt.Errorf("create target discovery client: %w", err)
-	}
-	reader := discovery.New(resources)
+func newTargetInventoryReader(targetResources client.Reader, namespace string) func(context.Context) ([]discovery.Resource, error) {
+	reader := discovery.New(targetResources)
 	return func(ctx context.Context) ([]discovery.Resource, error) {
 		return reader.Resources(ctx, namespace, nil)
-	}, nil
+	}
 }
 
-func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider, systemInfoValidator migration.SystemInfoValidator) (*migration.Migrator, error) {
+func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Client, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
 	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
 
 	jobService, err := migration.NewJobService(migration.JobServiceDependencies{
@@ -155,7 +136,8 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 			APIConfig:          cfg.API,
 			APIKey:             cfg.API.ExporterApiKey,
 			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
-			PVCClient:          migration.NewPVCGetter(k8sClientSet.Pvc),
+			TargetResources:    targetResources,
+			TargetNamespace:    cfg.Namespace,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
@@ -172,23 +154,23 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 
 	exportModeValidator := migration.NewExportModeValidatorApiClient(exportAPIService.ExportModeService)
 
+	systemInfoValidator := newSystemInfoValidator(targetResources, cfg.General, exportAPIService.SystemInfoService)
+
 	doguDescriptorRepo := dogu.NewLocalDoguDescriptorRepository(k8sClientSet.ConfigMap)
 
 	doguVolumeResizer := systeminfo.NewDoguVolumeResizer(k8sClientSet.Dogu, k8sClientSet.Pvc, doguDescriptorRepo, cfg.ExcludedDogus)
-
-	globalConfig := repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap)
 
 	mailSender, err := mail.CreateSender(
 		cfg.Smtp,
 		cfg.ExporterHost,
 		[]string{logging.PathAppLogFile},
-		globalConfig,
+		repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error creating mailSender: %w", err)
 	}
 
-	deps := migration.MigratorDependencies{
+	return migration.NewMigrator(migration.MigratorDependencies{
 		ExportModeValidator:    exportModeValidator,
 		SystemInfoProvider:     systemInfoProvider,
 		SystemInfoValidator:    systemInfoValidator,
@@ -197,11 +179,10 @@ func createMigrator(k8sClientSet importer.K8sClients, cfg configuration.Coordina
 		JobRunner:              jobService,
 		DoguStopper:            k8sClientSet.DoguControl,
 		DoguStarter:            k8sClientSet.DoguControl,
+		ComponentController:    importer.NewComponentControl(targetResources, cfg.Namespace),
 		BlueprintStopper:       k8sClientSet.BlueprintControl,
 		BlueprintStarter:       k8sClientSet.BlueprintControl,
 		MailSender:             mailSender,
 		LogInitializerFunc:     initLog,
-	}
-
-	return migration.NewMigrator(deps), nil
+	}), nil
 }

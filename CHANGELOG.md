@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#157] validator for dogu v3
 
 ### Changed
+- [#156] collect PVCs for importer job by using doguv3 discovery
 - [#157] use the new dogu v3 validator for dogu v2
 
 ## [v2.4.1] - 2026-11-10

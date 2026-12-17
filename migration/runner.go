@@ -32,6 +32,10 @@ type DoguStopper interface {
 type DoguStarter interface {
 	StartAll(ctx context.Context) error
 }
+type ComponentController interface {
+	StopAll(ctx context.Context) error
+	StartAll(ctx context.Context) error
+}
 
 type BlueprintStopper interface {
 	StopBlueprint(ctx context.Context) error
@@ -66,6 +70,7 @@ type Migrator struct {
 	jobRunner              JobRunner
 	doguStopper            DoguStopper
 	doguStarter            DoguStarter
+	componentController    ComponentController
 	blueprintStopper       BlueprintStopper
 	blueprintStarter       BlueprintStarter
 	initializeLogger       LogInitializerFunc
@@ -82,6 +87,7 @@ type MigratorDependencies struct {
 	JobRunner
 	DoguStopper
 	DoguStarter
+	ComponentController
 	BlueprintStopper
 	BlueprintStarter
 }
@@ -97,6 +103,7 @@ func NewMigrator(dependencies MigratorDependencies) *Migrator {
 		jobRunner:              dependencies.JobRunner,
 		doguStopper:            dependencies.DoguStopper,
 		doguStarter:            dependencies.DoguStarter,
+		componentController:    dependencies.ComponentController,
 		blueprintStopper:       dependencies.BlueprintStopper,
 		blueprintStarter:       dependencies.BlueprintStarter,
 		initializeLogger:       dependencies.LogInitializerFunc,
@@ -156,6 +163,12 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 		return fmt.Errorf("failed to stop all dogus: %w", err)
 	}
 
+	if m.componentController != nil {
+		if err := m.componentController.StopAll(ctx); err != nil {
+			return fmt.Errorf("failed to stop target components: %w", err)
+		}
+	}
+
 	if isFinalMigration {
 		err = m.maintenanceModeHandler.Enable(ctx)
 		if err != nil {
@@ -183,25 +196,34 @@ func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigra
 	if !skipRestore {
 		if (runError != nil || runPanic != nil) && isFinalMigration {
 			if err := m.maintenanceModeHandler.Disable(ctx); err != nil {
-				retError = errors.Join(runError, err)
+				retError = errors.Join(retError, err)
 				slog.Error(fmt.Sprintf("failed to disabled maintenance mode: %v", err))
 			}
 		}
 
+		if m.componentController != nil {
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if err := m.componentController.StartAll(restoreCtx); err != nil {
+				retError = errors.Join(retError, err)
+				slog.Error("Failed to restore target components", "error", err)
+			}
+		}
+
 		if err := m.doguStarter.StartAll(ctx); err != nil {
-			retError = errors.Join(runError, err)
+			retError = errors.Join(retError, err)
 			slog.Error(fmt.Sprintf("failed to start all dogus: %s", err.Error()))
 		}
 
 		if err := m.blueprintStarter.StartBlueprint(ctx); err != nil {
-			retError = errors.Join(runError, err)
+			retError = errors.Join(retError, err)
 			slog.Error(fmt.Sprintf("failed to start blueprint: %s", err.Error()))
 		}
 	}
 
 	endTime := time.Now()
 	if err := m.mailSender.Send(ctx, isFinalMigration, runError, startTime, endTime); err != nil {
-		retError = errors.Join(runError, err)
+		retError = errors.Join(retError, err)
 		slog.Error(fmt.Sprintf("failed to send mail: %s", err.Error()))
 	}
 
