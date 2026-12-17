@@ -12,6 +12,11 @@ import (
 	"github.com/cloudogu/ces-importer/migration"
 )
 
+const (
+	deploymentKind  = "Deployment"
+	statefulSetKind = "StatefulSet"
+)
+
 type inventoryValidator struct {
 	source func(context.Context) ([]discovery.Resource, error)
 	target func(context.Context) ([]discovery.Resource, error)
@@ -93,14 +98,12 @@ func indexDogus(side string, resources []discovery.Resource, excluded []string) 
 		if strings.TrimSpace(resource.Version) == "" {
 			return indexedDogus{}, fmt.Errorf("%s %s %q has no version in the resource inventory", side, resource.Type, resource.Name)
 		}
-		if resource.Type == discovery.OwnerComponent {
+		switch {
+		case resource.Type == discovery.OwnerComponent:
 			if resource.Category != discovery.Component {
 				return indexedDogus{}, fmt.Errorf("%s component %q has invalid inventory category %q", side, resource.Name, resource.Category)
 			}
-			continue
-		}
-		switch resource.Category {
-		case discovery.DoguV2:
+		case resource.Category == discovery.DoguV2:
 			if strings.TrimSpace(resource.DoguName) == "" {
 				return indexedDogus{}, fmt.Errorf("%s V2 dogu %q has no doguName in the resource inventory", side, resource.Name)
 			}
@@ -110,7 +113,7 @@ func indexDogus(side string, resources []discovery.Resource, excluded []string) 
 			}
 			seenV2Names[name] = true
 			dogus.v2 = append(dogus.v2, migration.Dogu{Name: resource.DoguName, Version: resource.Version})
-		case discovery.DoguV3:
+		case resource.Category == discovery.DoguV3:
 			workloads, err := indexWorkloads(side, resource)
 			if err != nil {
 				return indexedDogus{}, err
@@ -130,7 +133,7 @@ func indexWorkloads(side string, dogu discovery.Resource) (map[discovery.Resourc
 	workloads := make(map[discovery.ResourceRef]int32, len(*dogu.Workloads))
 	for _, workload := range *dogu.Workloads {
 		ref := workload.ResourceRef
-		if (ref.Kind != "Deployment" && ref.Kind != "StatefulSet") || strings.TrimSpace(ref.Name) == "" {
+		if (ref.Kind != deploymentKind && ref.Kind != statefulSetKind) || strings.TrimSpace(ref.Name) == "" {
 			return nil, fmt.Errorf("%s V3 dogu %q has invalid workload identity %q %q", side, dogu.Name, ref.Kind, ref.Name)
 		}
 		if workload.DesiredReplicas == nil || *workload.DesiredReplicas < 0 {
