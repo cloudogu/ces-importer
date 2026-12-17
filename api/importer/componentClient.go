@@ -109,7 +109,10 @@ func (c *ComponentControl) StartAll(ctx context.Context) error {
 }
 
 func (c *ComponentControl) updateReplicas(ctx context.Context, workload componentWorkload, replicas int32) error {
-	original := workload.object.DeepCopyObject().(client.Object)
+	original, ok := workload.object.DeepCopyObject().(client.Object)
+	if !ok {
+		return fmt.Errorf("copy workload %q: expected client.Object", workload.object.GetName())
+	}
 	*workload.replicas = ptr.To(replicas)
 	patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
 	return c.resources.Patch(ctx, workload.object, patch)

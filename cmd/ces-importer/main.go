@@ -148,19 +148,17 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 
 	doguVolumeResizer := systeminfo.NewDoguVolumeResizer(k8sClientSet.Dogu, k8sClientSet.Pvc, doguDescriptorRepo, cfg.ExcludedDogus)
 
-	globalConfig := repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap)
-
 	mailSender, err := mail.CreateSender(
 		cfg.Smtp,
 		cfg.ExporterHost,
 		[]string{logging.PathAppLogFile},
-		globalConfig,
+		repository.NewGlobalConfigRepository(k8sClientSet.ConfigMap),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error creating mailSender: %w", err)
 	}
 
-	deps := migration.MigratorDependencies{
+	return migration.NewMigrator(migration.MigratorDependencies{
 		ExportModeValidator:    exportModeValidator,
 		SystemInfoProvider:     systemInfoProvider,
 		SystemInfoValidator:    systemInfoValidator,
@@ -174,7 +172,5 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 		BlueprintStarter:       k8sClientSet.BlueprintControl,
 		MailSender:             mailSender,
 		LogInitializerFunc:     initLog,
-	}
-
-	return migration.NewMigrator(deps), nil
+	}), nil
 }
