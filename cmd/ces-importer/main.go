@@ -70,9 +70,9 @@ func main() {
 		slog.Info("preflight check was successful")
 	}
 
-	targetResources, err := newDiscoveryReader(clusterConfig)
+	targetResources, err := newDiscoveryClient(clusterConfig)
 	if err != nil {
-		panic(fmt.Errorf("failed to create target discovery reader: %w", err))
+		panic(fmt.Errorf("failed to create target discovery client: %w", err))
 	}
 	migrator, err := createMigrator(k8sClientSet, targetResources, cfg, initLog, exportAPIService, systemInfoProvider)
 	if err != nil {
@@ -114,7 +114,7 @@ func main() {
 	slog.Info("exiting")
 }
 
-func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Reader, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
+func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Client, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
 	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
 
 	jobService, err := migration.NewJobService(migration.JobServiceDependencies{
@@ -169,6 +169,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Rea
 		JobRunner:              jobService,
 		DoguStopper:            k8sClientSet.DoguControl,
 		DoguStarter:            k8sClientSet.DoguControl,
+		ComponentController:    importer.NewComponentControl(targetResources, cfg.Namespace),
 		BlueprintStopper:       k8sClientSet.BlueprintControl,
 		BlueprintStarter:       k8sClientSet.BlueprintControl,
 		MailSender:             mailSender,

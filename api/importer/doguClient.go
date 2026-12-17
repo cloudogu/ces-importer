@@ -30,9 +30,9 @@ type PodInterface interface {
 }
 
 var (
-	// stopTimeout limits how long StopAll waits for the pods of the stopped dogus to terminate.
+	// stopTimeout limits how long the importer waits for workloads and pods to stop.
 	stopTimeout = 5 * time.Minute
-	// stopPollInterval is the interval in which StopAll checks whether the dogu pods are gone.
+	// stopPollInterval is the interval between checks for stopped workloads and pods.
 	stopPollInterval = 2 * time.Second
 )
 

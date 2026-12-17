@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
 	batchv1 "k8s.io/api/batch/v1"
 	v1 "k8s.io/api/core/v1"
@@ -315,11 +316,14 @@ func (j jobProvider) createImportJob(ctx context.Context) (*batchv1.Job, error) 
 	tlsCAVolumeMount := createApiTlsCaMount(j.apiConfig.TLSCertificateConfigMapName, "/etc/custom-certs/exporter")
 	reservedMounts := collectVolumeMounts(jobConfigVolumeMount, sshKeyVolumeMount, tlsCAVolumeMount)
 
-	volumes, mounts, err := DiscoverTargetPVCMounts(ctx, j.targetResources, j.targetNamespace, j.doguVolumeBasePath, reservedMounts.mounts)
+	claimMounts, inventory, err := j.discoverClaimMounts(ctx, reservedMounts.mounts)
 	if err != nil {
 		return nil, err
 	}
-	jobVolumeMounts := collectVolumeMounts(reservedMounts, volumeMounts{volumes: volumes, mounts: mounts})
+	if err := importer.WaitForComponentClaims(ctx, j.targetResources, j.targetNamespace, inventory.Claims); err != nil {
+		return nil, err
+	}
+	jobVolumeMounts := collectVolumeMounts(reservedMounts, claimMounts)
 
 	unixTimeStr := strconv.FormatInt(time.Now().Unix(), 10)
 

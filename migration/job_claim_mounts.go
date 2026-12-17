@@ -25,16 +25,21 @@ type claimOwner struct {
 // DiscoverTargetPVCMounts builds the writable mounts for the claims selected in
 // the target namespace. Reserved mounts are used to detect path and name conflicts.
 func DiscoverTargetPVCMounts(ctx context.Context, resources client.Reader, namespace, basePath string, reserved []corev1.VolumeMount) ([]corev1.Volume, []corev1.VolumeMount, error) {
-	inventory, err := discovery.New(resources).Inventory(ctx, namespace)
-	if err != nil {
-		return nil, nil, fmt.Errorf("discover target PVCs in namespace %q: %w", namespace, err)
-	}
 	provider := jobProvider{targetResources: resources, targetNamespace: namespace, doguVolumeBasePath: basePath}
-	result, err := provider.createClaimMounts(ctx, inventory, reserved)
+	mounts, _, err := provider.discoverClaimMounts(ctx, reserved)
+	return mounts.volumes, mounts.mounts, err
+}
+
+func (j jobProvider) discoverClaimMounts(ctx context.Context, reserved []corev1.VolumeMount) (volumeMounts, discovery.Inventory, error) {
+	inventory, err := discovery.New(j.targetResources).Inventory(ctx, j.targetNamespace)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mount target PVCs in namespace %q: %w", namespace, err)
+		return volumeMounts{}, discovery.Inventory{}, fmt.Errorf("discover target PVCs in namespace %q: %w", j.targetNamespace, err)
 	}
-	return result.volumes, result.mounts, nil
+	result, err := j.createClaimMounts(ctx, inventory, reserved)
+	if err != nil {
+		return volumeMounts{}, discovery.Inventory{}, fmt.Errorf("mount target PVCs in namespace %q: %w", j.targetNamespace, err)
+	}
+	return result, inventory, nil
 }
 
 func (j jobProvider) createClaimMounts(ctx context.Context, inventory discovery.Inventory, reserved []corev1.VolumeMount) (volumeMounts, error) {

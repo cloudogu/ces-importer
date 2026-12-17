@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func newDiscoveryReader(config *rest.Config) (client.Reader, error) {
+func newDiscoveryClient(config *rest.Config) (client.Client, error) {
 	scheme := runtime.NewScheme()
 	builder := runtime.NewSchemeBuilder(doguv3.AddToScheme, componentv1.AddToScheme, appsv1.AddToScheme, corev1.AddToScheme)
 	if err := builder.AddToScheme(scheme); err != nil {

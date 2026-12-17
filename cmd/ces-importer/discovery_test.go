@@ -40,7 +40,7 @@ func TestCreateMigratorWiresTargetDiscovery(t *testing.T) {
 		Job:       kubernetes.BatchV1().Jobs(namespace),
 	}
 	apiService := exporter.NewServiceFromConfig(cfg.API)
-	reader, err := newDiscoveryReader(&rest.Config{Host: "https://kubernetes.test"})
+	reader, err := newDiscoveryClient(&rest.Config{Host: "https://kubernetes.test"})
 	require.NoError(t, err)
 	migrator, err := createMigrator(clients, reader, cfg, nil, apiService, nil)
 	require.NoError(t, err)
