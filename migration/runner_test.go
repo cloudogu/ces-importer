@@ -21,21 +21,22 @@ func TestMigrator_RunMigration(t *testing.T) {
 		Dogus: []Dogu{{Name: "importer/dogu"}},
 	}
 
-	t.Run("should run delta migration", func(t *testing.T) {
+	t.Run("should run and restore workloads after successful Multinode validation", func(t *testing.T) {
 		testCtx := context.Background()
+		multinodeExporterInfo := &SystemInfo{IsMultinode: true, Dogus: exporterInfo.Dogus}
 
 		mExportModeValidator := NewMockExportModeValidator(t)
 		mExportModeValidator.EXPECT().Validate(testCtx).Return(nil)
 
 		mSystemInfoProvider := NewMockSystemInfoProvider(t)
-		mSystemInfoProvider.EXPECT().GetExporterSystemInfo(testCtx).Return(exporterInfo, nil)
+		mSystemInfoProvider.EXPECT().GetExporterSystemInfo(testCtx).Return(multinodeExporterInfo, nil)
 		mSystemInfoProvider.EXPECT().GetImporterSystemInfo(testCtx).Return(importerInfo, nil)
 
 		mSystemInfoValidator := NewMockSystemInfoValidator(t)
-		mSystemInfoValidator.EXPECT().Validate(testCtx, exporterInfo, importerInfo).Return(nil)
+		mSystemInfoValidator.EXPECT().Validate(testCtx, multinodeExporterInfo, importerInfo).Return(nil)
 
 		mDoguVolumeResizer := NewMockDoguVolumeResizer(t)
-		mDoguVolumeResizer.EXPECT().ResizeDogusIfNeeded(testCtx, exporterInfo.Dogus, importerInfo.Dogus).Return(nil)
+		mDoguVolumeResizer.EXPECT().ResizeDogusIfNeeded(testCtx, multinodeExporterInfo.Dogus, importerInfo.Dogus).Return(nil)
 
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
@@ -695,7 +696,7 @@ func TestMigrator_cleanup(t *testing.T) {
 			blueprintStarter:       mBlueprintStarter,
 		}
 
-		m.cleanup(testCtx, startTime, true, runErr, nil)
+		m.cleanup(testCtx, startTime, true, false, runErr, nil)
 
 		assert.Contains(t, sb.String(), "failed to disabled maintenance mode:")
 	})
@@ -732,7 +733,7 @@ func TestMigrator_cleanup(t *testing.T) {
 			blueprintStarter:       mBlueprintStarter,
 		}
 
-		m.cleanup(testCtx, startTime, false, runErr, nil)
+		m.cleanup(testCtx, startTime, false, false, runErr, nil)
 
 		assert.Contains(t, sb.String(), "failed to start all dogus:")
 	})
@@ -769,7 +770,7 @@ func TestMigrator_cleanup(t *testing.T) {
 			blueprintStarter:       mBlueprintStarter,
 		}
 
-		m.cleanup(testCtx, startTime, false, runErr, nil)
+		m.cleanup(testCtx, startTime, false, false, runErr, nil)
 
 		assert.Contains(t, sb.String(), "failed to start blueprint:")
 	})
@@ -806,7 +807,7 @@ func TestMigrator_cleanup(t *testing.T) {
 			blueprintStarter:       mBlueprintStarter,
 		}
 
-		m.cleanup(testCtx, startTime, false, runErr, nil)
+		m.cleanup(testCtx, startTime, false, false, runErr, nil)
 
 		assert.Contains(t, sb.String(), "failed to send mail:")
 	})
@@ -845,4 +846,69 @@ func TestNewMigrator(t *testing.T) {
 	assert.Equal(t, mJobRunner, m.jobRunner)
 	assert.Equal(t, mDoguStopper, m.doguStopper)
 	assert.Equal(t, mDoguStarter, m.doguStarter)
+}
+
+func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
+	for _, variant := range []struct {
+		name              string
+		final             bool
+		importerInfoError error
+		wantError         string
+	}{
+		{name: "test migration with inventory failure", wantError: "failed to validate system info"},
+		{name: "final migration with inventory failure", final: true, wantError: "failed to validate system info"},
+		{name: "final migration with target system-info failure", final: true, importerInfoError: assert.AnError, wantError: "failed to get system-info from importer"},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			ctx := t.Context()
+			if variant.final {
+				ctx = SetFinalMigration(ctx)
+			}
+
+			source := &SystemInfo{IsMultinode: true}
+			target := &SystemInfo{}
+			exportMode := NewMockExportModeValidator(t)
+			exportMode.EXPECT().Validate(ctx).Return(nil)
+			provider := NewMockSystemInfoProvider(t)
+			provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+			provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, variant.importerInfoError)
+			validator := NewMockSystemInfoValidator(t)
+			if variant.importerInfoError == nil {
+				validator.EXPECT().Validate(ctx, source, target).Return(assert.AnError)
+			}
+			mailSender := NewMockMailSender(t)
+			mailSender.EXPECT().Send(ctx, variant.final, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			blueprintStopper := NewMockBlueprintStopper(t)
+			doguStopper := NewMockDoguStopper(t)
+			resizer := NewMockDoguVolumeResizer(t)
+			jobRunner := NewMockJobRunner(t)
+
+			m := NewMigrator(MigratorDependencies{
+				ExportModeValidator: exportMode,
+				SystemInfoProvider:  provider,
+				SystemInfoValidator: validator,
+				BlueprintStopper:    blueprintStopper,
+				DoguStopper:         doguStopper,
+				ComponentController: struct {
+					DoguStopper
+					DoguStarter
+				}{NewMockDoguStopper(t), NewMockDoguStarter(t)},
+				DoguVolumeResizer:      resizer,
+				JobRunner:              jobRunner,
+				DoguStarter:            NewMockDoguStarter(t),
+				BlueprintStarter:       NewMockBlueprintStarter(t),
+				MaintenanceModeHandler: NewMockMaintenanceModeHandler(t),
+				MailSender:             mailSender,
+				LogInitializerFunc:     func() error { return nil },
+			})
+
+			err := m.RunMigration(ctx)
+			require.ErrorIs(t, err, assert.AnError)
+			require.ErrorContains(t, err, variant.wantError)
+			blueprintStopper.AssertNotCalled(t, "StopBlueprint", ctx)
+			doguStopper.AssertNotCalled(t, "StopAll", ctx)
+			resizer.AssertNotCalled(t, "ResizeDogusIfNeeded", ctx, mock.Anything, mock.Anything)
+			jobRunner.AssertNotCalled(t, "Run", ctx)
+		})
+	}
 }

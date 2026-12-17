@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/migration"
 )
 
 // pathSystemInfo contains the endpoint which returns data which describe the exporter system, f. i. installed dogus etc.
 const pathSystemInfo = "/system-info"
+
+const pathResources = "/v2/resources"
 
 type SystemInfoService struct {
 	apiClient apiClient
@@ -33,6 +37,19 @@ func (emc *SystemInfoService) GetSystemInfo(ctx context.Context) (*migration.Sys
 	}
 
 	return toMigrationSystemInfo(systemInfo), nil
+}
+
+// GetResources returns the source inventory required for Multinode migration.
+func (emc *SystemInfoService) GetResources(ctx context.Context) ([]discovery.Resource, error) {
+	result, err := emc.apiClient.DoGetRequest(ctx, pathResources)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", pathResources, err)
+	}
+	var resources []discovery.Resource
+	if err := json.Unmarshal(result, &resources); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", pathResources, err)
+	}
+	return resources, nil
 }
 
 func toMigrationSystemInfo(systemInfo *SystemInfo) *migration.SystemInfo {

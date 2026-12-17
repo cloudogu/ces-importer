@@ -39,7 +39,7 @@ rules:
       - pods/log
     verbs:
       - get
-  # Discover target PVCs and scale component workloads during migration.
+  # Compare target workloads, discover target PVCs, and scale component workloads.
   - apiGroups: ["apps"]
     resources:
       - deployments

@@ -1,9 +1,10 @@
 package exporter
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestNewSystemInfoClient(t *testing.T) {
@@ -37,6 +38,50 @@ func TestNewSystemInfoClient(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSystemInfoClient_GetResources(t *testing.T) {
+	t.Run("reads replica settings from the resource endpoint", func(t *testing.T) {
+		api := newMockApiClient(t)
+		api.EXPECT().DoGetRequest(testCtx, "/v2/resources").Return([]byte(`[
+			{"ownerType":"dogu","ownerName":"modern","category":"doguv3","version":"1.0.0",
+			 "workloads":[{"kind":"Deployment","name":"modern","desiredReplicas":0}]}
+		]`), nil)
+
+		resources, err := NewSystemInfoService(api).GetResources(testCtx)
+
+		require.NoError(t, err)
+		require.Len(t, resources, 1)
+		require.NotNil(t, resources[0].Workloads)
+		require.Len(t, *resources[0].Workloads, 1)
+		replicas := (*resources[0].Workloads)[0].DesiredReplicas
+		require.NotNil(t, replicas)
+		assert.Zero(t, *replicas)
+	})
+
+	t.Run("propagates a failed inventory request", func(t *testing.T) {
+		api := newMockApiClient(t)
+		api.EXPECT().DoGetRequest(testCtx, "/v2/resources").Return(nil, assert.AnError)
+
+		_, err := NewSystemInfoService(api).GetResources(testCtx)
+
+		require.ErrorIs(t, err, assert.AnError)
+		assert.ErrorContains(t, err, "GET /v2/resources")
+	})
+
+	t.Run("rejects a malformed workload replica count", func(t *testing.T) {
+		api := newMockApiClient(t)
+		api.EXPECT().DoGetRequest(testCtx, "/v2/resources").Return([]byte(`[
+			{"ownerType":"dogu","ownerName":"modern","category":"doguv3",
+			 "workloads":[{"kind":"Deployment","name":"modern","desiredReplicas":"two"}]}
+		]`), nil)
+
+		resources, err := NewSystemInfoService(api).GetResources(testCtx)
+
+		require.ErrorContains(t, err, "decode /v2/resources")
+		require.ErrorContains(t, err, "desiredReplicas")
+		require.Nil(t, resources)
+	})
 }
 
 func TestSystemInfoClient_GetSystemInfo(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/api/exporter"
 	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
@@ -114,6 +115,17 @@ func main() {
 	slog.Info("exiting")
 }
 
+func newSystemInfoValidator(targetResources client.Reader, cfg configuration.General, source *exporter.SystemInfoService) *systeminfo.Validator {
+	return systeminfo.NewMultinodeValidator(cfg.ExcludedDogus, source.GetResources, newTargetInventoryReader(targetResources, cfg.Namespace))
+}
+
+func newTargetInventoryReader(targetResources client.Reader, namespace string) func(context.Context) ([]discovery.Resource, error) {
+	reader := discovery.New(targetResources)
+	return func(ctx context.Context) ([]discovery.Resource, error) {
+		return reader.Resources(ctx, namespace, nil)
+	}
+}
+
 func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Client, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
 	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
 
@@ -142,7 +154,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 
 	exportModeValidator := migration.NewExportModeValidatorApiClient(exportAPIService.ExportModeService)
 
-	systemInfoValidator := systeminfo.NewValidator(cfg.ExcludedDogus)
+	systemInfoValidator := newSystemInfoValidator(targetResources, cfg.General, exportAPIService.SystemInfoService)
 
 	doguDescriptorRepo := dogu.NewLocalDoguDescriptorRepository(k8sClientSet.ConfigMap)
 
