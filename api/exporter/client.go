@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,9 +20,10 @@ const exporterBasePath = "/ces-exporter"
 const customCAPath = "/etc/custom-certs/exporter/%s"
 
 type Client struct {
-	baseUrl    string
-	apiKey     string
-	httpClient requestExecuter
+	excludedDogus []string
+	baseUrl       string
+	apiKey        string
+	httpClient    requestExecuter
 }
 
 type HTTPClientOption func(*http.Client)
@@ -139,6 +141,13 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 		return result, fmt.Errorf("failed to create request to %s: %w", requestUrl, err)
 	}
 
+	if path == pathResources || path == pathExportMode {
+		query := request.URL.Query()
+		for _, name := range c.excludedDogus {
+			query.Add("excludeDogu", name)
+		}
+		request.URL.RawQuery = query.Encode()
+	}
 	request.Header.Set(apiKeyAuthName, c.apiKey)
 
 	response, err := c.httpClient.Do(request)
@@ -155,12 +164,25 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 	if response.StatusCode != http.StatusOK {
 		slog.Debug(fmt.Sprintf("received unexpected response to %s (wanted %d got %d): %s", requestUrl, http.StatusOK, response.StatusCode, string(responseMsg)))
 
-		return result, fmt.Errorf("received unexpected response to %s (wanted %d got %d)",
-			requestUrl, http.StatusOK, response.StatusCode)
+		return result, getResponseError(path, requestUrl, response.StatusCode, responseMsg)
 	}
 
 	slog.Debug(fmt.Sprintf("Successfully called %s with response %s", requestUrl, string(responseMsg)))
 	return responseMsg, nil
+}
+
+func getResponseError(path, requestURL string, status int, body []byte) error {
+	if path == pathResources {
+		var detail struct {
+			Message string `json:"message"`
+		}
+
+		if json.Unmarshal(body, &detail) == nil && detail.Message != "" {
+			return fmt.Errorf("resource inventory (HTTP %d): %s", status, detail.Message)
+		}
+	}
+
+	return fmt.Errorf("received unexpected response to %s (wanted %d got %d)", requestURL, http.StatusOK, status)
 }
 
 // DoPostRequest creates an HTTP POST request towards the exporter API. Path params will be appended to the given url.

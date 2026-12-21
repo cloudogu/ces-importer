@@ -31,5 +31,8 @@ func (emc *ExportModeService) GetExportMode(ctx context.Context) (isActive bool,
 		return false, fmt.Errorf("failed to parse export mode response: %q: %w", result, err)
 	}
 
+	if !exportMode.IsActive && exportMode.Reason != "" {
+		return false, fmt.Errorf("export mode is not active: %s", exportMode.Reason)
+	}
 	return exportMode.IsActive, nil
 }

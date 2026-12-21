@@ -56,11 +56,15 @@ func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, i
 	if err != nil {
 		return err
 	}
-	return errors.Join(
+	err = errors.Join(
 		v.validateDogus(&migration.SystemInfo{Dogus: targetDogus.v2}, &migration.SystemInfo{Dogus: sourceDogus.v2}),
 		validateComponents(importerInfo, exporterInfo),
 		compareV3Dogus(sourceDogus.v3, targetDogus.v3),
 	)
+	if err == nil {
+		exporterInfo.Resources = source
+	}
+	return err
 }
 
 type indexedDogus struct {

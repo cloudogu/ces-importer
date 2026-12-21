@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -36,7 +37,7 @@ func TestMigrator_RunMigration(t *testing.T) {
 		mSystemInfoValidator.EXPECT().Validate(testCtx, multinodeExporterInfo, importerInfo).Return(nil)
 
 		mDoguVolumeResizer := NewMockDoguVolumeResizer(t)
-		mDoguVolumeResizer.EXPECT().ResizeDogusIfNeeded(testCtx, multinodeExporterInfo.Dogus, importerInfo.Dogus).Return(nil)
+		var planned, resized bool
 
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
@@ -62,12 +63,16 @@ func TestMigrator_RunMigration(t *testing.T) {
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(nil)
 
 		mBlueprintStopper := NewMockBlueprintStopper(t)
-		mBlueprintStopper.EXPECT().StopBlueprint(testCtx).Return(nil)
+		mBlueprintStopper.EXPECT().StopBlueprint(testCtx).Run(func(context.Context) { require.True(t, planned); require.False(t, resized) }).Return(nil)
 
 		mBlueprintStarter := NewMockBlueprintStarter(t)
 		mBlueprintStarter.EXPECT().StartBlueprint(testCtx).Return(nil)
 
 		m := &Migrator{
+			planPVCs: func(context.Context, []discovery.Resource) (func(context.Context) error, error) {
+				planned = true
+				return func(context.Context) error { resized = true; return nil }, nil
+			},
 			exportModeValidator:    mExportModeValidator,
 			systemInfoProvider:     mSystemInfoProvider,
 			systemInfoValidator:    mSystemInfoValidator,
@@ -87,6 +92,7 @@ func TestMigrator_RunMigration(t *testing.T) {
 		}
 
 		err := m.RunMigration(testCtx)
+		require.True(t, resized)
 
 		require.NoError(t, err)
 	})
@@ -910,5 +916,78 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 			resizer.AssertNotCalled(t, "ResizeDogusIfNeeded", ctx, mock.Anything, mock.Anything)
 			jobRunner.AssertNotCalled(t, "Run", ctx)
 		})
+	}
+}
+
+func TestMultinodePVCFailure(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		for _, phase := range []string{"missing planner", "check", "resize"} {
+			t.Run(fmt.Sprintf("%s/final=%t", phase, final), func(t *testing.T) {
+				ctx := t.Context()
+				if final {
+					ctx = SetFinalMigration(ctx)
+				}
+				source := &SystemInfo{IsMultinode: true, Resources: []discovery.Resource{{Version: "1.2.3"}}}
+				target := &SystemInfo{}
+				exportMode := NewMockExportModeValidator(t)
+				exportMode.EXPECT().Validate(ctx).Return(nil)
+				provider := NewMockSystemInfoProvider(t)
+				provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+				provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+				validator := NewMockSystemInfoValidator(t)
+				validated := false
+				validator.EXPECT().Validate(ctx, source, target).Run(func(context.Context, *SystemInfo, *SystemInfo) { validated = true }).Return(nil)
+				stop := NewMockBlueprintStopper(t)
+				start := NewMockBlueprintStarter(t)
+				dogus := NewMockDoguStarter(t)
+				maintenance := NewMockMaintenanceModeHandler(t)
+				mail := NewMockMailSender(t)
+				mail.EXPECT().Send(ctx, final, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+				var planner PVCPlanner
+				stopped := false
+				if phase != "missing planner" {
+					planner = func(_ context.Context, resources []discovery.Resource) (func(context.Context) error, error) {
+						require.True(t, validated)
+						require.False(t, stopped)
+						require.Equal(t, source.Resources, resources)
+						if phase == "check" {
+							return nil, assert.AnError
+						}
+						return func(context.Context) error {
+							require.True(t, stopped)
+							return assert.AnError
+						}, nil
+					}
+				}
+				if phase == "resize" {
+					stop.EXPECT().StopBlueprint(ctx).Run(func(context.Context) { stopped = true }).Return(nil)
+					start.EXPECT().StartBlueprint(ctx).Return(nil)
+					dogus.EXPECT().StartAll(ctx).Return(nil)
+					if final {
+						maintenance.EXPECT().Disable(ctx).Return(nil)
+					}
+				}
+				m := NewMigrator(MigratorDependencies{
+					LogInitializerFunc:     func() error { return nil },
+					ExportModeValidator:    exportMode,
+					SystemInfoProvider:     provider,
+					SystemInfoValidator:    validator,
+					PlanPVCs:               planner,
+					BlueprintStopper:       stop,
+					BlueprintStarter:       start,
+					DoguStopper:            NewMockDoguStopper(t),
+					DoguStarter:            dogus,
+					JobRunner:              NewMockJobRunner(t),
+					MaintenanceModeHandler: maintenance,
+					MailSender:             mail,
+				})
+				err := m.RunMigration(ctx)
+				if phase == "missing planner" {
+					require.ErrorContains(t, err, "missing Multinode PVC planner")
+				} else {
+					require.ErrorIs(t, err, assert.AnError)
+				}
+			})
+		}
 	}
 }

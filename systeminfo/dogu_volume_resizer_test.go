@@ -561,7 +561,7 @@ func TestNewDoguVolumeResizer(t *testing.T) {
 		assert.Equal(t, mDoguClient, dvr.doguClient)
 		assert.Equal(t, mPvcClient, dvr.pvcClient)
 		assert.Equal(t, mDoguDescriptorDoguRepo, dvr.doguDescriptorRepo)
-		assert.Equal(t, append([]string{"test1", "test2"}, doguNginx), dvr.excludedDogus)
+		assert.Equal(t, []string{"test1", "test2"}, dvr.excludedDogus)
 	})
 }
 

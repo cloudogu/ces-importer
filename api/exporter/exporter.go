@@ -8,6 +8,7 @@ const (
 
 // ExportMode contains data about the export readiness of the exporter system.
 type ExportMode struct {
+	Reason string `json:"reason,omitempty"`
 	// IsActive indicates whether the exporter system is ready to conduct an export (true) or not (false).
 	IsActive bool `json:"isActive"`
 }
