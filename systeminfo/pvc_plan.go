@@ -93,6 +93,13 @@ func (d *DoguVolumeResizer) sourceVolumes(ctx context.Context, source []discover
 	var failures []error
 
 	for _, owner := range source {
+		// Exporters always send the list, even if it is empty. Without it, the
+		// capacities are unknown and must not pass as "no PVCs".
+		if owner.PVCs == nil {
+			failures = append(failures, fmt.Errorf("%s %s/%s has no PVC list in the source inventory, the ces-exporter may be outdated",
+				owner.Category, owner.Type, owner.Name))
+			continue
+		}
 		if len(owner.PVCs) == 0 {
 			continue
 		}

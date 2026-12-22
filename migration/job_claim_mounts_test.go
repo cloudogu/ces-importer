@@ -33,8 +33,7 @@ func TestExcludedDoguIsSkippedBeforeMountValidation(t *testing.T) {
 	_, err := provider.createImportJob(t.Context())
 	require.ErrorContains(t, err, "missing-data")
 
-	ctx := context.WithValue(t.Context(), excludedMountDogus, []string{"official/excluded"})
-	job, err := provider.createImportJob(ctx)
+	job, err := provider.createImportJob(t.Context(), discovery.WithoutDogus("official/excluded"))
 	require.NoError(t, err)
 	var names []string
 	for _, volume := range job.Spec.Template.Spec.Volumes {

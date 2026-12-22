@@ -991,3 +991,70 @@ func TestMultinodePVCFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestExcludedDogusReachTheImportJob runs the real job creation: the missing PVC
+// of an excluded dogu only fails the job of a Classic source.
+func TestExcludedDogusReachTheImportJob(t *testing.T) {
+	for _, multinode := range []bool{true, false} {
+		t.Run(fmt.Sprintf("multinode=%t", multinode), func(t *testing.T) {
+			ctx := t.Context()
+			source, target := &SystemInfo{IsMultinode: multinode}, &SystemInfo{}
+			jobs := testMountJobProvider(newTargetReader(t, targetV3Dogu("excluded", "missing-data")), "/target-data")
+
+			exportMode := NewMockExportModeValidator(t)
+			exportMode.EXPECT().Validate(ctx).Return(nil)
+			provider := NewMockSystemInfoProvider(t)
+			provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+			provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+			validator := NewMockSystemInfoValidator(t)
+			validator.EXPECT().Validate(ctx, source, target).Return(nil)
+			stop, start := NewMockBlueprintStopper(t), NewMockBlueprintStarter(t)
+			stop.EXPECT().StopBlueprint(ctx).Return(nil)
+			start.EXPECT().StartBlueprint(ctx).Return(nil)
+			doguStopper, doguStarter := NewMockDoguStopper(t), NewMockDoguStarter(t)
+			doguStopper.EXPECT().StopAll(ctx).Return(nil)
+			doguStarter.EXPECT().StartAll(ctx).Return(nil)
+			mail := NewMockMailSender(t)
+			mail.EXPECT().Send(ctx, false, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			resizer := NewMockDoguVolumeResizer(t)
+			if !multinode {
+				resizer.EXPECT().ResizeDogusIfNeeded(ctx, source.Dogus, target.Dogus).Return(nil)
+			}
+
+			err := NewMigrator(MigratorDependencies{
+				ExcludedDogus: []string{"official/excluded"},
+				PlanPVCs: func(context.Context, []discovery.Resource) (func(context.Context) error, error) {
+					return func(context.Context) error { return nil }, nil
+				},
+				LogInitializerFunc:  func() error { return nil },
+				ExportModeValidator: exportMode,
+				SystemInfoProvider:  provider,
+				SystemInfoValidator: validator,
+				DoguVolumeResizer:   resizer,
+				BlueprintStopper:    stop,
+				BlueprintStarter:    start,
+				DoguStopper:         doguStopper,
+				DoguStarter:         doguStarter,
+				JobRunner: jobRunnerFunc(func(ctx context.Context, opts ...discovery.QueryOption) error {
+					_, err := jobs.createImportJob(ctx, opts...)
+					return err
+				}),
+				MaintenanceModeHandler: NewMockMaintenanceModeHandler(t),
+				MailSender:             mail,
+			}).RunMigration(ctx)
+
+			if multinode {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "missing-data")
+			}
+		})
+	}
+}
+
+// jobRunnerFunc adapts a function to JobRunner.
+type jobRunnerFunc func(context.Context, ...discovery.QueryOption) error
+
+func (f jobRunnerFunc) Run(ctx context.Context, opts ...discovery.QueryOption) error {
+	return f(ctx, opts...)
+}

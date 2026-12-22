@@ -50,8 +50,9 @@ type BlueprintStarter interface {
 	StartBlueprint(ctx context.Context) error
 }
 
+// JobRunner runs the import job. The options restrict which target claims it mounts.
 type JobRunner interface {
-	Run(ctx context.Context) error
+	Run(ctx context.Context, opts ...discovery.QueryOption) error
 }
 
 type MaintenanceModeHandler interface {
@@ -155,10 +156,12 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 
 	skipRestore = false
 
+	// Classic sources keep mounting all target claims.
+	var claimOptions []discovery.QueryOption
 	if exporterInfo.IsMultinode && len(m.excludedDogus) > 0 {
-		ctx = context.WithValue(ctx, excludedMountDogus, m.excludedDogus)
+		claimOptions = append(claimOptions, discovery.WithoutDogus(m.excludedDogus...))
 	}
-	return m.runImport(ctx, resize)
+	return m.runImport(ctx, resize, claimOptions...)
 }
 
 // prepareVolumes validates both systems and plans any required changes before stopping the blueprint.
@@ -191,7 +194,7 @@ func (m Migrator) prepareVolumes(ctx context.Context, exporterInfo *SystemInfo) 
 	return resize, nil
 }
 
-func (m Migrator) runImport(ctx context.Context, resize func(context.Context) error) error {
+func (m Migrator) runImport(ctx context.Context, resize func(context.Context) error, claimOptions ...discovery.QueryOption) error {
 	err := m.blueprintStopper.StopBlueprint(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to stop blueprint: %w", err)
@@ -220,7 +223,7 @@ func (m Migrator) runImport(ctx context.Context, resize func(context.Context) er
 		}
 	}
 
-	err = m.jobRunner.Run(ctx)
+	err = m.jobRunner.Run(ctx, claimOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to run migration job: %w", err)
 	}

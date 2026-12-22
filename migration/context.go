@@ -11,7 +11,6 @@ type migrationContextKeyType uint8
 const (
 	finalMigrationKey migrationContextKeyType = iota
 	triggerFQDNChange
-	excludedMountDogus
 )
 
 const envTriggerFQDNChange = "TRIGGER_FQDN_CHANGE"

@@ -31,7 +31,7 @@ func migrationResource(category discovery.Category, name string, claims ...strin
 	if category == discovery.Component {
 		owner.Type = discovery.OwnerComponent
 	}
-	r := discovery.Resource{Owner: owner, Version: "1.2.3", DoguName: "official/" + name}
+	r := discovery.Resource{Owner: owner, Version: "1.2.3", DoguName: "official/" + name, PVCs: []discovery.ResourcePVC{}}
 	for _, claim := range claims {
 		r.PVCs = append(r.PVCs, discovery.ResourcePVC{PVCName: claim, CapacityBytes: 20 << 30})
 	}
@@ -134,6 +134,11 @@ func TestPVCPlannerValidation(t *testing.T) {
 	d := &DoguVolumeResizer{}
 	_, err := d.PVCPlanner(fixedClaims{}, "ces")(t.Context(), nil)
 	require.ErrorContains(t, err, "missing source resource inventory")
+	outdated := r
+	outdated.PVCs = nil
+	apply, err := d.PVCPlanner(fixedClaims{}, "ces")(t.Context(), []discovery.Resource{outdated})
+	require.Nil(t, apply)
+	require.ErrorContains(t, err, "doguv3 dogu/nexus has no PVC list")
 	_, err = d.PVCPlanner(fixedClaims{err: assert.AnError}, "ces")(t.Context(), []discovery.Resource{r})
 	require.ErrorIs(t, err, assert.AnError)
 }
