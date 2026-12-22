@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/adhocore/gronx v1.19.6
 	github.com/cloudogu/ces-commons-lib v0.3.0
-	github.com/cloudogu/ces-exporter v0.0.0-20261215103431-3e796381f42e
+	github.com/cloudogu/ces-exporter v0.0.0-20261221093258-a3bde7ab04d7
 	github.com/cloudogu/cesapp-lib v0.18.2
 	github.com/cloudogu/k8s-backup-lib v1.8.0
 	github.com/cloudogu/k8s-blueprint-lib/v3 v3.2.0
