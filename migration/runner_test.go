@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -681,7 +682,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler.EXPECT().Disable(testCtx).Return(assert.AnError)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, true, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, true, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(nil)
@@ -718,7 +719,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, false, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, false, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(assert.AnError)
@@ -755,7 +756,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, false, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, false, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(nil)
@@ -911,4 +912,27 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 			jobRunner.AssertNotCalled(t, "Run", ctx)
 		})
 	}
+}
+
+func TestPrepareFailureDoesNotChangeTarget(t *testing.T) {
+	ctx := t.Context()
+	source := &SystemInfo{IsMultinode: true}
+	target := &SystemInfo{}
+	provider := NewMockSystemInfoProvider(t)
+	provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+	provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+	validator := NewMockSystemInfoValidator(t)
+	validated := false
+	validator.EXPECT().Validate(ctx, source, target).Run(func(context.Context, *SystemInfo, *SystemInfo) { validated = true }).Return(nil)
+	mail := NewMockMailSender(t)
+	mail.EXPECT().Send(mock.Anything, false, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	runner := NewMigrator(MigratorDependencies{
+		LogInitializerFunc: func() error { return nil },
+		SystemInfoProvider: provider, SystemInfoValidator: validator, MailSender: mail,
+		PreparePlan: func(context.Context, *SystemInfo, *SystemInfo) (*Plan, error) {
+			require.True(t, validated)
+			return nil, errors.New("inactive")
+		},
+	})
+	require.ErrorContains(t, runner.RunMigration(ctx), "inactive")
 }

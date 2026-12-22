@@ -59,6 +59,7 @@ rules:
       - dogus
     verbs:
       - get
+      - patch
       - update
     # allow for systeminfo comparison and storage size update
   - apiGroups:

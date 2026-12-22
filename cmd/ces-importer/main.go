@@ -49,7 +49,7 @@ func main() {
 	}
 
 	exportAPIService := exporter.NewServiceFromConfig(
-		cfg.API,
+		cfg.API, cfg.ExcludedDogus...,
 	)
 
 	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.Namespace)
@@ -64,6 +64,7 @@ func main() {
 
 	if cfg.Migration.ExecutePreflightCheck {
 		preflightExecuter := newPreflightExecuter(exportAPIService.HealthService, exportAPIService.ExportDoguService, systemInfoProvider, k8sClientSet.Secret)
+		preflightExecuter.testSSHConnection = preflightSSH(exportAPIService)
 		err = preflightExecuter.runPreflightCheck(ctx, cfg)
 		if err != nil {
 			panic(fmt.Errorf("preflight check failed: %w", err))
@@ -138,6 +139,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
 			TargetResources:    targetResources,
 			TargetNamespace:    cfg.Namespace,
+			ExcludedDogus:      cfg.ExcludedDogus,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
@@ -171,7 +173,33 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 	}
 
 	return migration.NewMigrator(migration.MigratorDependencies{
-		ExportModeValidator:    exportModeValidator,
+		PreparePlan: func(ctx context.Context, info, target *migration.SystemInfo) (*migration.Plan, error) {
+			if !info.IsMultinode || info.LegacyExporter {
+				if info.LegacyExporter {
+					selected, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithCategories(discovery.DoguV3, discovery.Component), discovery.WithoutDogus(cfg.ExcludedDogus...))
+					if err != nil {
+						return nil, err
+					}
+					if len(selected.Owners) > 0 {
+						return nil, fmt.Errorf("legacy exporter cannot migrate V3 dogus or stateful components")
+					}
+				}
+				return nil, exportModeValidator.Validate(ctx)
+			}
+			if err := exportAPIService.ValidateActive(ctx); err != nil {
+				return nil, err
+			}
+			inventory, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithoutDogus(cfg.ExcludedDogus...))
+			if err != nil {
+				return nil, err
+			}
+			plan, err := migration.BuildPlan(ctx, inventory, target.Resources, info.Resources, exportAPIService.Exports)
+			if err != nil {
+				return nil, err
+			}
+			plan.Target = importer.NewTargetControl(targetResources, cfg.Namespace, k8sClientSet.DoguControl, plan.Owners, inventory, target.Resources)
+			return plan, nil
+		},
 		SystemInfoProvider:     systemInfoProvider,
 		SystemInfoValidator:    systemInfoValidator,
 		DoguVolumeResizer:      doguVolumeResizer,

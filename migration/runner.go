@@ -60,7 +60,10 @@ type MailSender interface {
 
 type LogInitializerFunc func() error
 
+type PreparePlan func(context.Context, *SystemInfo, *SystemInfo) (*Plan, error)
+
 type Migrator struct {
+	prepare                PreparePlan
 	exportModeValidator    ExportModeValidator
 	systemInfoProvider     SystemInfoProvider
 	systemInfoValidator    SystemInfoValidator
@@ -77,6 +80,7 @@ type Migrator struct {
 }
 
 type MigratorDependencies struct {
+	PreparePlan
 	ExportModeValidator
 	SystemInfoProvider
 	SystemInfoValidator
@@ -94,6 +98,7 @@ type MigratorDependencies struct {
 
 func NewMigrator(dependencies MigratorDependencies) *Migrator {
 	return &Migrator{
+		prepare:                dependencies.PreparePlan,
 		exportModeValidator:    dependencies.ExportModeValidator,
 		systemInfoProvider:     dependencies.SystemInfoProvider,
 		systemInfoValidator:    dependencies.SystemInfoValidator,
@@ -120,22 +125,23 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	slog.Debug("Starting migration", "finalMigration", isFinalMigration)
 
 	startTime := time.Now()
-	skipRestore := false
+	skipRestore := m.prepare != nil
 	defer func() {
 		err = m.cleanup(ctx, startTime, isFinalMigration, skipRestore, err, recover())
 	}()
 
-	err = m.exportModeValidator.Validate(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to validate export mode: %w", err)
+	if m.prepare == nil {
+		err = m.exportModeValidator.Validate(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to validate export mode: %w", err)
+		}
 	}
-
 	exporterInfo, err := m.systemInfoProvider.GetExporterSystemInfo(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get system-info from exporter: %w", err)
 	}
 	// An inventory failure must leave the target workloads in their current state.
-	skipRestore = exporterInfo.IsMultinode
+	skipRestore = m.prepare != nil || exporterInfo.IsMultinode
 
 	importerInfo, err := m.systemInfoProvider.GetImporterSystemInfo(ctx)
 	if err != nil {
@@ -145,6 +151,19 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	err = m.systemInfoValidator.Validate(ctx, exporterInfo, importerInfo)
 	if err != nil {
 		return fmt.Errorf("failed to validate system info: %w", err)
+	}
+	if m.prepare != nil {
+		plan, prepareErr := m.prepare(ctx, exporterInfo, importerInfo)
+		if prepareErr != nil {
+			return fmt.Errorf("prepare import: %w", prepareErr)
+		}
+		if plan != nil {
+			ctx = context.WithValue(ctx, planKey{}, plan)
+			if plan.Target != nil {
+				m.doguStarter = plan.Target
+				m.doguStopper = plan.Target
+			}
+		}
 	}
 	skipRestore = false
 
@@ -193,6 +212,11 @@ func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigra
 		slog.Error(fmt.Sprintf("migration failed: %s", runPanic))
 	}
 
+	if m.prepare != nil {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		defer cancel()
+		ctx = restoreCtx
+	}
 	if !skipRestore {
 		if (runError != nil || runPanic != nil) && isFinalMigration {
 			if err := m.maintenanceModeHandler.Disable(ctx); err != nil {
@@ -222,7 +246,7 @@ func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigra
 	}
 
 	endTime := time.Now()
-	if err := m.mailSender.Send(ctx, isFinalMigration, runError, startTime, endTime); err != nil {
+	if err := m.mailSender.Send(ctx, isFinalMigration, retError, startTime, endTime); err != nil {
 		retError = errors.Join(retError, err)
 		slog.Error(fmt.Sprintf("failed to send mail: %s", err.Error()))
 	}

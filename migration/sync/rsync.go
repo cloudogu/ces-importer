@@ -289,3 +289,48 @@ func getSubDirs(importDestDir string) ([]string, error) {
 
 	return result, nil
 }
+
+type SelectEndpoint func(context.Context, migration.Export) (int, error)
+
+func (rs *RsyncSyncer) SyncPlan(ctx context.Context, plan migration.Plan, selectEndpoint SelectEndpoint) error {
+	for _, transfer := range plan.Transfers {
+		if err := rs.syncPVC(ctx, transfer, selectEndpoint); err != nil {
+			return fmt.Errorf("%s %s PVC %s endpoint %s: %w", transfer.OwnerType, transfer.OwnerName, transfer.PVCName, transfer.EndpointID, err)
+		}
+	}
+	return nil
+}
+
+func (rs *RsyncSyncer) syncPVC(ctx context.Context, t migration.Transfer, selectEndpoint SelectEndpoint) error {
+	if _, err := os.Stat(t.Mount); err != nil {
+		return err
+	}
+	dirs, err := getSubDirs(t.Mount)
+	if err != nil {
+		return err
+	}
+	if len(dirs) == 0 {
+		slog.Info("Skipping PVC without eligible target directories", "owner", t.OwnerName, "pvc", t.PVCName)
+		return nil
+	}
+	var patterns []string
+	for _, exclude := range rs.excludePattern {
+		if t.DoguName != "" && path.Base(exclude.DoguName) == path.Base(t.DoguName) {
+			patterns = append(patterns, exclude.Pattern...)
+		}
+	}
+	checksum := t.DoguName != "" && slices.Contains(getSimpleDoguNames(rs.checksumDogus), path.Base(t.DoguName))
+	port, err := selectEndpoint(ctx, t.Export)
+	if err != nil {
+		return fmt.Errorf("select endpoint: %w", err)
+	}
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := rs.SyncDoguDir(ctx, port, path.Join(t.SourcePath, dir)+"/", path.Join(t.Mount, dir), patterns, checksum); err != nil {
+			return fmt.Errorf("sync directory %s: %w", dir, err)
+		}
+	}
+	return nil
+}

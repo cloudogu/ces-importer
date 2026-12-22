@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/cloudogu/ces-importer/api/exporter"
 	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
 	"github.com/cloudogu/ces-importer/logging"
 	"github.com/cloudogu/ces-importer/migration"
+	doguv3 "github.com/cloudogu/k8s-dogu-lib/v3/api/v3beta1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"log/slog"
 	"os"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func main() {
@@ -61,6 +66,26 @@ func run() int {
 
 	importJob := NewImportExecuter(jobConfig, exportAPIService, k8sClientSet)
 
+	if raw, ok := os.LookupEnv(migration.PlanEnv); ok {
+		var plan migration.Plan
+		if err = json.Unmarshal([]byte(raw), &plan); err != nil {
+			slog.Error("Invalid migration plan", "error", err)
+			return 1
+		}
+		scheme := runtime.NewScheme()
+		builder := runtime.NewSchemeBuilder(corev1.AddToScheme, doguv3.AddToScheme)
+		if err = builder.AddToScheme(scheme); err != nil {
+			slog.Error("Register target types", "error", err)
+			return 1
+		}
+		target, err := client.New(k8sRestConfig, client.Options{Scheme: scheme})
+		if err != nil {
+			slog.Error("Create target client", "error", err)
+			return 1
+		}
+		importJob.plan = &plan
+		importJob.target = target
+	}
 	slog.Info("Import executer created, start data synchronization...")
 
 	err = importJob.Start(ctx)

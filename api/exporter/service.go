@@ -26,7 +26,7 @@ type APIHost string
 type APIKey string
 type SkipTLSVerification bool
 
-func NewServiceFromConfig(cfg configuration.API) *Service {
+func NewServiceFromConfig(cfg configuration.API, excludedDogus ...string) *Service {
 	var options []HTTPClientOption
 
 	if cfg.SkipTLSVerify {
@@ -35,5 +35,7 @@ func NewServiceFromConfig(cfg configuration.API) *Service {
 		options = append(options, WithCustomCAs(cfg))
 	}
 
-	return NewService(NewClient(string(cfg.ExporterHost), string(cfg.ExporterApiKey), options...))
+	client := NewClient(cfg.ExporterHost, cfg.ExporterApiKey, options...)
+	client.excludedDogus = excludedDogus
+	return NewService(client)
 }

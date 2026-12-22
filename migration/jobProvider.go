@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -151,6 +152,7 @@ type JobProviderDependencies struct {
 	DoguVolumeBasePath string
 	TargetResources    client.Reader
 	TargetNamespace    string
+	ExcludedDogus      []string
 }
 
 func newJobProvider(deps JobProviderDependencies) (*jobProvider, error) {
@@ -170,6 +172,7 @@ func newJobProvider(deps JobProviderDependencies) (*jobProvider, error) {
 		apiConfig:          deps.APIConfig,
 		targetResources:    deps.TargetResources,
 		targetNamespace:    deps.TargetNamespace,
+		excludedDogus:      deps.ExcludedDogus,
 		doguVolumeBasePath: deps.DoguVolumeBasePath,
 	}, nil
 }
@@ -301,6 +304,7 @@ type jobProvider struct {
 	jobSpec
 	targetResources    client.Reader
 	targetNamespace    string
+	excludedDogus      []string
 	sshConfig          configuration.SSH
 	apiConfig          configuration.API
 	doguVolumeBasePath string
@@ -329,6 +333,16 @@ func (j jobProvider) createImportJob(ctx context.Context) (*batchv1.Job, error) 
 
 	// Adds the trigger to change the FQDN
 	jobEnvs := addFQDNChangeTriggerAsEnv(ctx, j.env)
+	if plan, ok := ctx.Value(planKey{}).(*Plan); ok {
+		if err := plan.bindMounts(inventory, claimMounts); err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(plan)
+		if err != nil {
+			return nil, err
+		}
+		jobEnvs = append(jobEnvs, v1.EnvVar{Name: PlanEnv, Value: string(data)})
+	}
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{

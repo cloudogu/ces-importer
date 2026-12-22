@@ -13,15 +13,17 @@ import (
 	"os"
 
 	"github.com/cloudogu/ces-importer/configuration"
+	"github.com/cloudogu/ces-importer/migration"
 )
 
 const exporterBasePath = "/ces-exporter"
 const customCAPath = "/etc/custom-certs/exporter/%s"
 
 type Client struct {
-	baseUrl    string
-	apiKey     string
-	httpClient requestExecuter
+	excludedDogus []string
+	baseUrl       string
+	apiKey        string
+	httpClient    requestExecuter
 }
 
 type HTTPClientOption func(*http.Client)
@@ -139,6 +141,13 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 		return result, fmt.Errorf("failed to create request to %s: %w", requestUrl, err)
 	}
 
+	if path == pathResources || path == pathExportMode || path == pathV2ExportMode {
+		query := request.URL.Query()
+		for _, name := range c.excludedDogus {
+			query.Add("excludeDogu", name)
+		}
+		request.URL.RawQuery = query.Encode()
+	}
 	request.Header.Set(apiKeyAuthName, c.apiKey)
 
 	response, err := c.httpClient.Do(request)
@@ -152,14 +161,14 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 		return result, fmt.Errorf("failed to read response body for %s", requestUrl)
 	}
 
+	if path == pathResources && response.StatusCode == http.StatusNotFound {
+		return nil, migration.ErrLegacyExporter
+	}
 	if response.StatusCode != http.StatusOK {
-		slog.Debug(fmt.Sprintf("received unexpected response to %s (wanted %d got %d): %s", requestUrl, http.StatusOK, response.StatusCode, string(responseMsg)))
-
 		return result, fmt.Errorf("received unexpected response to %s (wanted %d got %d)",
 			requestUrl, http.StatusOK, response.StatusCode)
 	}
 
-	slog.Debug(fmt.Sprintf("Successfully called %s with response %s", requestUrl, string(responseMsg)))
 	return responseMsg, nil
 }
 
@@ -191,12 +200,9 @@ func (c *Client) DoPostRequest(ctx context.Context, path string, body io.Reader)
 	}
 
 	if response.StatusCode != http.StatusOK {
-		slog.Debug(fmt.Sprintf("received unexpected response to %s (wanted %d got %d): %s", requestUrl, http.StatusOK, response.StatusCode, string(responseMsg)))
-
 		return result, fmt.Errorf("received unexpected response to %s (wanted %d got %d)",
 			requestUrl, http.StatusOK, response.StatusCode)
 	}
 
-	slog.Debug(fmt.Sprintf("Successfully called %s with response %s", requestUrl, string(responseMsg)))
 	return responseMsg, nil
 }

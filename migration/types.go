@@ -1,5 +1,7 @@
 package migration
 
+import "github.com/cloudogu/ces-exporter/discovery"
+
 // Dogu contains data on a single installed dogu on the exporter side.
 type Dogu struct {
 	// Name holds the dogu name including the namespace delimited by a slash ("/").
@@ -31,7 +33,9 @@ type SystemInfo struct {
 	// FQDN contains the DNS name of the exporter systeḿ.
 	FQDN string
 	// IsMultinode indicates whether the exporter system is a classic CES or a multinode CES instance.
-	IsMultinode bool
+	IsMultinode    bool
+	LegacyExporter bool
+	Resources      []discovery.Resource
 	// Dogus contains data on all installed dogus on the exporter side.
 	Dogus []Dogu
 	// Components contain data on all installed components on the exporter side.

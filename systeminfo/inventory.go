@@ -39,6 +39,10 @@ func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, i
 		return errors.New("resource inventory is required for a Multinode source")
 	}
 	source, err := v.inventory.source(ctx)
+	if errors.Is(err, migration.ErrLegacyExporter) {
+		exporterInfo.LegacyExporter = true
+		return v.doValidateSystemInfo(exporterInfo, importerInfo)
+	}
 	if err != nil {
 		return fmt.Errorf("read source resource inventory: %w", err)
 	}
@@ -47,6 +51,8 @@ func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, i
 		return fmt.Errorf("read target resource inventory: %w", err)
 	}
 
+	exporterInfo.Resources = source
+	importerInfo.Resources = target
 	excluded := getExcludedDoguNames(v.excludedDogus)
 	sourceDogus, err := indexDogus("source", source, excluded)
 	if err != nil {
