@@ -169,6 +169,7 @@ func TestV2ExistingExpansion(t *testing.T) {
 		{"larger dogu minimum", "40Gi", "10Gi", "20Gi", "40Gi", false},
 		{"minimum reached but request pending", "20Gi", "20Gi", "40Gi", "20Gi", true},
 		{"already done", "20Gi", "40Gi", "20Gi", "", false},
+		{"only dogu minimum exceeds capacity", "40Gi", "20Gi", "20Gi", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -188,6 +189,18 @@ func TestV2ExistingExpansion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestV2ExpansionStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dogus, pvcs := newMockDoguClient(t), newMockPvcClient(t)
+	dogus.EXPECT().Get(ctx, "redmine", metav1.GetOptions{}).Return(resizeDogu("20Gi"), nil)
+	pvcs.EXPECT().Get(ctx, "redmine", metav1.GetOptions{}).Return(resizePVC("10Gi", "10Gi"), nil).Once()
+	d := NewDoguVolumeResizer(dogus, pvcs, nil, nil)
+	err := d.applyVolume(ctx, volumePair{owner: migrationResource(discovery.DoguV2, "redmine").Owner, name: "redmine", required: 20 << 30})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotContains(t, err.Error(), "timeout")
 }
 
 func TestPVCPlannerV2Failures(t *testing.T) {

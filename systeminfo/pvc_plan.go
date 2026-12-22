@@ -209,12 +209,19 @@ func (d *DoguVolumeResizer) volumeState(ctx context.Context, pair volumePair) (v
 		return volumeState{}, errMissingTargetCapacity
 	}
 	request := pvc.Spec.Resources.Requests.Storage().Value()
+	expected := max(pair.required, request)
+	// The minimum alone is no reason to wait: Dogus without a configured size
+	// report a default that their PVC may never reach. Once the PVC must grow
+	// anyway, the Dogu's minimum is the size it grows to.
+	if available < pair.required {
+		expected = max(expected, minimum.Value())
+	}
 	return volumeState{
 		dogu:      dogu,
 		available: available,
 		minimum:   minimum.Value(),
 		request:   request,
-		expected:  max(pair.required, minimum.Value(), request),
+		expected:  expected,
 	}, nil
 }
 
@@ -240,6 +247,9 @@ func (d *DoguVolumeResizer) applyVolume(ctx context.Context, pair volumePair) er
 	}
 	err = d.waitForPVCResize(ctx, pair.name, expected)
 	if err != nil {
+		if ctx.Err() != nil {
+			return pair.failure(err)
+		}
 		return pair.failure(fmt.Errorf("timeout waiting for %s (PVC request %s): %w",
 			expected, capacityText(state.request), err))
 	}
