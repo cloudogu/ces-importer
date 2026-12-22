@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/adhocore/gronx v1.19.6
 	github.com/cloudogu/ces-commons-lib v0.3.0
-	github.com/cloudogu/ces-exporter v0.0.0-20261221093258-a3bde7ab04d7
+	github.com/cloudogu/ces-exporter v0.0.0-20261222103213-f5d1ee46ff19
 	github.com/cloudogu/cesapp-lib v0.18.2
 	github.com/cloudogu/k8s-backup-lib v1.8.0
 	github.com/cloudogu/k8s-blueprint-lib/v3 v3.2.0
@@ -19,11 +19,11 @@ require (
 	github.com/stretchr/testify v1.11.1
 	golang.org/x/crypto v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
-	k8s.io/api v0.35.1
-	k8s.io/apimachinery v0.35.1
-	k8s.io/client-go v0.35.1
+	k8s.io/api v0.35.3
+	k8s.io/apimachinery v0.35.3
+	k8s.io/client-go v0.35.3
 	k8s.io/utils v0.0.0-20260210185600-b8788abfbbc2
-	sigs.k8s.io/controller-runtime v0.23.1
+	sigs.k8s.io/controller-runtime v0.23.3
 )
 
 require (

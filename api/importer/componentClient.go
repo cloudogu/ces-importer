@@ -42,7 +42,7 @@ func NewComponentControl(resources client.Client, namespace string) *ComponentCo
 // then waits for their controllers and pods to stop.
 func (c *ComponentControl) StopAll(ctx context.Context) error {
 	slog.Info("Stopping target components with PVCs selected for migration")
-	inventory, err := discovery.New(c.resources).Inventory(ctx, c.namespace, discovery.Component)
+	inventory, err := discovery.New(c.resources).Inventory(ctx, c.namespace, discovery.WithCategories(discovery.Component))
 	if err != nil {
 		return fmt.Errorf("discover component PVCs in namespace %q: %w", c.namespace, err)
 	}

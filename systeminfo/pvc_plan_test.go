@@ -22,7 +22,7 @@ type fixedClaims struct {
 	err    error
 }
 
-func (f fixedClaims) Inventory(context.Context, string, ...discovery.Category) (discovery.Inventory, error) {
+func (f fixedClaims) Inventory(context.Context, string, ...discovery.QueryOption) (discovery.Inventory, error) {
 	return discovery.Inventory{Claims: f.claims}, f.err
 }
 

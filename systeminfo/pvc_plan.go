@@ -24,7 +24,7 @@ func (d *DoguVolumeResizer) PVCPlanner(reader discovery.Discovery, namespace str
 		if source == nil {
 			return nil, errors.New("missing source resource inventory")
 		}
-		target, err := reader.Inventory(ctx, namespace)
+		target, err := reader.Inventory(ctx, namespace, discovery.WithoutDogus(d.excludedDogus...))
 		if err != nil {
 			return nil, fmt.Errorf("discover target PVCs: %w", err)
 		}

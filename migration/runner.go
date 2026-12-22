@@ -147,9 +147,6 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	}
 	// An inventory failure must leave the target workloads in their current state.
 	skipRestore = exporterInfo.IsMultinode
-	if exporterInfo.IsMultinode {
-		ctx = discovery.WithExcludedDogus(ctx, m.excludedDogus)
-	}
 
 	resize, err := m.prepareVolumes(ctx, exporterInfo)
 	if err != nil {
@@ -158,6 +155,9 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 
 	skipRestore = false
 
+	if exporterInfo.IsMultinode && len(m.excludedDogus) > 0 {
+		ctx = context.WithValue(ctx, excludedMountDogus, m.excludedDogus)
+	}
 	return m.runImport(ctx, resize)
 }
 
