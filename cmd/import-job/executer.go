@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/api/exporter"
 	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
@@ -13,10 +14,12 @@ import (
 	"github.com/cloudogu/ces-importer/migration/sync"
 	"github.com/cloudogu/k8s-registry-lib/repository"
 	"log/slog"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type dataSyncer interface {
 	SyncData(ctx context.Context) error
+	SyncPlan(context.Context, migration.Plan, sync.SelectEndpoint) error
 }
 
 type configSyncer interface {
@@ -28,6 +31,10 @@ type fqdnChanger interface {
 }
 
 type ImportExecuter struct {
+	plan      *migration.Plan
+	target    client.Client
+	namespace string
+	api       *exporter.Service
 	configSyncer
 	dataSyncer
 	fqdnChanger
@@ -46,6 +53,8 @@ func NewImportExecuter(cfg configuration.Job, apiService *exporter.Service, k8sC
 
 	return &ImportExecuter{
 		configSyncer: cs,
+		namespace:    cfg.Namespace,
+		api:          apiService,
 		dataSyncer:   ds,
 		fqdnChanger:  fc,
 	}
@@ -55,7 +64,23 @@ func (j ImportExecuter) Start(ctx context.Context) error {
 	slog.Info("Starting data and configuration sync.")
 	var syncError error
 
-	if err := j.dataSyncer.SyncData(ctx); err != nil {
+	if j.plan != nil {
+		if err := j.SyncPlan(ctx, *j.plan, j.api.Select); err != nil {
+			return err
+		}
+		for _, owner := range j.plan.Owners {
+			if owner.Category == discovery.DoguV2 {
+				continue
+			}
+			config, err := j.api.OwnerConfig(ctx, owner)
+			if err == nil {
+				err = migrationConfig.ApplyOwner(ctx, j.target, j.namespace, owner, config)
+			}
+			if err != nil {
+				return fmt.Errorf("configuration for %s %s: %w", owner.Type, owner.Name, err)
+			}
+		}
+	} else if err := j.SyncData(ctx); err != nil {
 		syncError = errors.Join(syncError, err)
 	} else {
 		slog.Info("Dogu data has been synced successfully.")

@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -687,7 +688,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler.EXPECT().Disable(testCtx).Return(assert.AnError)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, true, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, true, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(nil)
@@ -724,7 +725,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, false, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, false, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(assert.AnError)
@@ -761,7 +762,7 @@ func TestMigrator_cleanup(t *testing.T) {
 		mMaintenanceModeHandler := NewMockMaintenanceModeHandler(t)
 
 		mMailSender := NewMockMailSender(t)
-		mMailSender.EXPECT().Send(testCtx, false, runErr, startTime, mock.Anything).Return(nil)
+		mMailSender.EXPECT().Send(testCtx, false, mock.MatchedBy(func(err error) bool { return errors.Is(err, runErr) && errors.Is(err, assert.AnError) }), startTime, mock.Anything).Return(nil)
 
 		mDoguStarter := NewMockDoguStarter(t)
 		mDoguStarter.EXPECT().StartAll(testCtx).Return(nil)
@@ -917,6 +918,90 @@ func TestMultinodeInventoryFailureLeavesTargetUnchanged(t *testing.T) {
 			jobRunner.AssertNotCalled(t, "Run", ctx)
 		})
 	}
+}
+
+func TestPrepareFailureDoesNotChangeTarget(t *testing.T) {
+	ctx := t.Context()
+	source := &SystemInfo{IsMultinode: true}
+	target := &SystemInfo{}
+	provider := NewMockSystemInfoProvider(t)
+	provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+	provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+	validator := NewMockSystemInfoValidator(t)
+	validated := false
+	validator.EXPECT().Validate(ctx, source, target).Run(func(context.Context, *SystemInfo, *SystemInfo) { validated = true }).Return(nil)
+	mail := NewMockMailSender(t)
+	mail.EXPECT().Send(mock.Anything, false, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	runner := NewMigrator(MigratorDependencies{
+		LogInitializerFunc: func() error { return nil },
+		SystemInfoProvider: provider, SystemInfoValidator: validator, MailSender: mail,
+		PreparePlan: func(context.Context, *SystemInfo, *SystemInfo) (*Plan, error) {
+			require.True(t, validated)
+			return nil, errors.New("inactive")
+		},
+	})
+	require.ErrorContains(t, runner.RunMigration(ctx), "inactive")
+}
+
+func TestRunMigrationUsesV2PlanAndChecksPVCCapacity(t *testing.T) {
+	ctx := t.Context()
+	source := &SystemInfo{IsMultinode: true, Resources: []discovery.Resource{{Version: "1.2.3"}}}
+	target := &SystemInfo{}
+	provider := NewMockSystemInfoProvider(t)
+	provider.EXPECT().GetExporterSystemInfo(ctx).Return(source, nil)
+	provider.EXPECT().GetImporterSystemInfo(ctx).Return(target, nil)
+	validator := NewMockSystemInfoValidator(t)
+	validator.EXPECT().Validate(ctx, source, target).Return(nil)
+
+	doguStarter := NewMockDoguStarter(t)
+	doguStopper := NewMockDoguStopper(t)
+	planTarget := struct {
+		DoguStarter
+		DoguStopper
+	}{DoguStarter: doguStarter, DoguStopper: doguStopper}
+	plan := &Plan{Target: planTarget}
+	planContext := mock.MatchedBy(func(ctx context.Context) bool { return ctx.Value(planKey{}) == plan })
+	doguStop := doguStopper.EXPECT().StopAll(planContext).Return(nil)
+	doguStart := doguStarter.EXPECT().StartAll(planContext).Return(nil)
+	blueprintStopper := NewMockBlueprintStopper(t)
+	blueprintStop := blueprintStopper.EXPECT().StopBlueprint(planContext).Return(nil)
+	blueprintStarter := NewMockBlueprintStarter(t)
+	blueprintStart := blueprintStarter.EXPECT().StartBlueprint(planContext).Return(nil)
+	mail := NewMockMailSender(t)
+	mail.EXPECT().Send(planContext, false, nil, mock.Anything, mock.Anything).Return(nil)
+
+	var steps []string
+	blueprintStop.Run(func(context.Context) { steps = append(steps, "stop blueprint") })
+	mock.InOrder(blueprintStop.Call, doguStop.Call, doguStart.Call, blueprintStart.Call)
+	err := NewMigrator(MigratorDependencies{
+		LogInitializerFunc:  func() error { return nil },
+		SystemInfoProvider:  provider,
+		SystemInfoValidator: validator,
+		PreparePlan: func(_ context.Context, exporterInfo, importerInfo *SystemInfo) (*Plan, error) {
+			require.Same(t, source, exporterInfo)
+			require.Same(t, target, importerInfo)
+			steps = append(steps, "prepare transfer")
+			return plan, nil
+		},
+		PlanPVCs: func(_ context.Context, resources []discovery.Resource) (func(context.Context) error, error) {
+			require.Equal(t, source.Resources, resources)
+			steps = append(steps, "check capacity")
+			return func(context.Context) error {
+				steps = append(steps, "resize")
+				return nil
+			}, nil
+		},
+		BlueprintStopper: blueprintStopper,
+		BlueprintStarter: blueprintStarter,
+		JobRunner: jobRunnerFunc(func(ctx context.Context, _ ...discovery.QueryOption) error {
+			require.Same(t, plan, ctx.Value(planKey{}))
+			steps = append(steps, "run job")
+			return nil
+		}),
+		MailSender: mail,
+	}).RunMigration(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"prepare transfer", "check capacity", "stop blueprint", "resize", "run job"}, steps)
 }
 
 func TestMultinodePVCFailure(t *testing.T) {

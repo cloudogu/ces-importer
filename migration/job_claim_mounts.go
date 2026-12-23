@@ -35,6 +35,15 @@ func (j jobProvider) discoverClaimMounts(ctx context.Context, reserved []corev1.
 	if err != nil {
 		return volumeMounts{}, discovery.Inventory{}, fmt.Errorf("discover target PVCs in namespace %q: %w", j.targetNamespace, err)
 	}
+	if plan, ok := ctx.Value(planKey{}).(*Plan); ok {
+		selected := map[claimOwner]bool{}
+		for _, owner := range plan.Owners {
+			selected[claimOwner{owner.Type, owner.Name}] = true
+		}
+		inventory.Claims = slices.DeleteFunc(inventory.Claims, func(claim discovery.Claim) bool {
+			return !selected[claimOwner{claim.OwnerType, claim.OwnerName}]
+		})
+	}
 	result, err := j.createClaimMounts(ctx, inventory, reserved)
 	if err != nil {
 		return volumeMounts{}, discovery.Inventory{}, fmt.Errorf("mount target PVCs in namespace %q: %w", j.targetNamespace, err)

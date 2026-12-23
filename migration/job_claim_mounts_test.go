@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -295,5 +296,46 @@ func targetVolume(claimName string) corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName},
 		},
+	}
+}
+
+func TestImportJobBindsPlanMounts(t *testing.T) {
+	owner := discovery.Owner{Type: discovery.OwnerDogu, Name: "included", Category: discovery.DoguV3}
+	resources := newTargetReader(t, targetV3Dogu("included", "data"), targetPVC("data", nil),
+		targetV3Dogu("other", "other-data"), targetPVC("other-data", nil))
+	provider := testMountJobProvider(resources, "/target-data")
+	entry := Export{ClaimKey: discovery.ClaimKey{OwnerType: owner.Type, OwnerName: owner.Name, PVCName: "data"}, EndpointID: "db", SourcePath: "/source"}
+	for _, tc := range []struct {
+		name, claim, failure string
+	}{
+		{"matching claim", "data", ""},
+		{"missing mount", "missing", "missing target mount"},
+		{"additional claim", "", "additional target PVC data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := &Plan{Owners: []discovery.Owner{owner}}
+			if tc.claim != "" {
+				transfer := Transfer{Export: entry}
+				transfer.PVCName = tc.claim
+				plan.Transfers = []Transfer{transfer}
+			}
+			job, err := provider.createImportJob(context.WithValue(t.Context(), planKey{}, plan))
+			if tc.failure != "" {
+				require.ErrorContains(t, err, tc.failure)
+				return
+			}
+			require.NoError(t, err)
+			pod := job.Spec.Template.Spec
+			require.Len(t, pod.Volumes, 4)
+			for _, env := range pod.Containers[0].Env {
+				if env.Name == PlanEnv {
+					var encoded Plan
+					require.NoError(t, json.Unmarshal([]byte(env.Value), &encoded))
+					require.Equal(t, []Transfer{{Export: entry, Mount: "/target-data/dogu/included/data"}}, encoded.Transfers)
+					return
+				}
+			}
+			t.Fatal("migration plan absent from job environment")
+		})
 	}
 }

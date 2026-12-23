@@ -35,7 +35,8 @@ type SystemInfo struct {
 	// FQDN contains the DNS name of the exporter systeḿ.
 	FQDN string
 	// IsMultinode indicates whether the exporter system is a classic CES or a multinode CES instance.
-	IsMultinode bool
+	IsMultinode    bool
+	LegacyExporter bool
 	// Dogus contains data on all installed dogus on the exporter side.
 	Dogus []Dogu
 	// Components contain data on all installed components on the exporter side.

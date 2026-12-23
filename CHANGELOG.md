@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - [#160] Check confirmed PVC capacities before Multinode imports and wait for pending V2 dogu expansions.
 - [#157] validator for dogu v3
+- [#162] Migrate V2 and V3 Dogus and selected stateful components via the v2 exporter API.
 
 ### Changed
 - [#156] collect PVCs for importer job by using doguv3 discovery

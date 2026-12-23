@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -331,6 +332,16 @@ func (j jobProvider) createImportJob(ctx context.Context, opts ...discovery.Quer
 
 	// Adds the trigger to change the FQDN
 	jobEnvs := addFQDNChangeTriggerAsEnv(ctx, j.env)
+	if plan, ok := ctx.Value(planKey{}).(*Plan); ok {
+		if err := plan.bindMounts(inventory, claimMounts); err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(plan)
+		if err != nil {
+			return nil, err
+		}
+		jobEnvs = append(jobEnvs, v1.EnvVar{Name: PlanEnv, Value: string(data)})
+	}
 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
