@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"github.com/cloudogu/ces-exporter/discovery"
+	"github.com/cloudogu/ces-importer/api/exporter"
 	"github.com/cloudogu/ces-importer/configuration"
 	"github.com/cloudogu/ces-importer/migration"
 	"golang.org/x/crypto/ssh"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"log/slog"
-	"time"
 )
 
 const (
@@ -91,8 +95,54 @@ func (p *PreflightExecuter) runPreflightCheck(ctx context.Context, cfg configura
 	return result
 }
 
-// testSSHConnection creates an ssh connection to the exporting system and performs an echo command to test the connection
+// sshConnectionTest checks the legacy exporter through the shared SSH port.
 func sshConnectionTest(ctx context.Context, cfg configuration.Coordinator, secretClient secretClient, exportDoguClient exportDoguClient) error {
+	return checkLegacySSH(ctx, cfg, secretClient, exportDoguClient, dialSSH)
+}
+
+type sshDialer func(context.Context, configuration.Coordinator, secretClient, string) error
+
+func preflightSSH(api *exporter.Service, dial sshDialer) testSSHConnection {
+	return func(ctx context.Context, cfg configuration.Coordinator, secrets secretClient, legacy exportDoguClient) error {
+		info, err := api.GetSystemInfo(ctx)
+		if err != nil {
+			return err
+		}
+		if info.IsMultinode {
+			_, err = api.GetResources(ctx)
+			if err == nil {
+				return checkCandidates(ctx, api.ExportDoguService, func(port int) error {
+					return dial(ctx, cfg, secrets, strconv.Itoa(port))
+				})
+			}
+			if !errors.Is(err, exporter.ErrResourceInventoryUnavailable) {
+				return err
+			}
+		}
+		return checkLegacySSH(ctx, cfg, secrets, legacy, dial)
+	}
+}
+
+func checkCandidates(ctx context.Context, api *exporter.ExportDoguService, dial func(int) error) error {
+	candidates := []discovery.Owner{
+		{Type: discovery.OwnerDogu, Name: "cas"},
+		{Type: discovery.OwnerComponent, Name: "lop-idp"},
+	}
+	var failures error
+	for _, owner := range candidates {
+		port, err := api.SelectSSHPort(ctx, owner)
+		if err == nil {
+			err = dial(port)
+		}
+		if err == nil {
+			return nil
+		}
+		failures = errors.Join(failures, fmt.Errorf("%s: %w", owner.Name, err))
+	}
+	return failures
+}
+
+func checkLegacySSH(ctx context.Context, cfg configuration.Coordinator, secretClient secretClient, exportDoguClient exportDoguClient, dial sshDialer) error {
 	// set an export dogu in the source instance
 	doguName := "cas"
 	_, err := exportDoguClient.SetExportDogu(ctx, doguName)
@@ -100,6 +150,10 @@ func sshConnectionTest(ctx context.Context, cfg configuration.Coordinator, secre
 		slog.Warn(fmt.Sprintf("Could not set dogu %s as export dogu. If the exporting system is not a multinode system, this might lead to further errors. Otherwise this can be ignored.", doguName))
 	}
 
+	return dial(ctx, cfg, secretClient, exporterSSHPort)
+}
+
+func dialSSH(ctx context.Context, cfg configuration.Coordinator, secretClient secretClient, port string) error {
 	// get ssh private key from k8s secret
 	secret, err := secretClient.Get(ctx, cfg.SSH.SecretName, metav1.GetOptions{})
 	if err != nil {
@@ -123,7 +177,7 @@ func sshConnectionTest(ctx context.Context, cfg configuration.Coordinator, secre
 		Timeout:         5 * time.Second,
 	}
 
-	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:%s", cfg.API.ExporterHost, exporterSSHPort), config)
+	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:%s", cfg.API.ExporterHost, port), config)
 	if err != nil {
 		return fmt.Errorf("could not open ssh connection to exporter: %w", err)
 	}

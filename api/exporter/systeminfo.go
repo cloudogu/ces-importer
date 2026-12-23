@@ -3,6 +3,7 @@ package exporter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/cloudogu/ces-exporter/discovery"
@@ -13,6 +14,9 @@ import (
 const pathSystemInfo = "/system-info"
 
 const pathResources = "/v2/resources"
+
+// ErrResourceInventoryUnavailable identifies exporters without the v2 inventory route.
+var ErrResourceInventoryUnavailable = errors.New("exporter has no v2 resource inventory (HTTP 404)")
 
 type SystemInfoService struct {
 	apiClient apiClient
