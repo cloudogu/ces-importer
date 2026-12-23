@@ -5,6 +5,7 @@ package migration
 import (
 	context "context"
 
+	discovery "github.com/cloudogu/ces-exporter/discovery"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -21,17 +22,24 @@ func (_m *MockJobRunner) EXPECT() *MockJobRunner_Expecter {
 	return &MockJobRunner_Expecter{mock: &_m.Mock}
 }
 
-// Run provides a mock function with given fields: ctx
-func (_m *MockJobRunner) Run(ctx context.Context) error {
-	ret := _m.Called(ctx)
+// Run provides a mock function with given fields: ctx, opts
+func (_m *MockJobRunner) Run(ctx context.Context, opts ...discovery.QueryOption) error {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Run")
 	}
 
 	var r0 error
-	if rf, ok := ret.Get(0).(func(context.Context) error); ok {
-		r0 = rf(ctx)
+	if rf, ok := ret.Get(0).(func(context.Context, ...discovery.QueryOption) error); ok {
+		r0 = rf(ctx, opts...)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -46,13 +54,21 @@ type MockJobRunner_Run_Call struct {
 
 // Run is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockJobRunner_Expecter) Run(ctx interface{}) *MockJobRunner_Run_Call {
-	return &MockJobRunner_Run_Call{Call: _e.mock.On("Run", ctx)}
+//   - opts ...discovery.QueryOption
+func (_e *MockJobRunner_Expecter) Run(ctx interface{}, opts ...interface{}) *MockJobRunner_Run_Call {
+	return &MockJobRunner_Run_Call{Call: _e.mock.On("Run",
+		append([]interface{}{ctx}, opts...)...)}
 }
 
-func (_c *MockJobRunner_Run_Call) Run(run func(ctx context.Context)) *MockJobRunner_Run_Call {
+func (_c *MockJobRunner_Run_Call) Run(run func(ctx context.Context, opts ...discovery.QueryOption)) *MockJobRunner_Run_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context))
+		variadicArgs := make([]discovery.QueryOption, len(args)-1)
+		for i, a := range args[1:] {
+			if a != nil {
+				variadicArgs[i] = a.(discovery.QueryOption)
+			}
+		}
+		run(args[0].(context.Context), variadicArgs...)
 	})
 	return _c
 }
@@ -62,7 +78,7 @@ func (_c *MockJobRunner_Run_Call) Return(_a0 error) *MockJobRunner_Run_Call {
 	return _c
 }
 
-func (_c *MockJobRunner_Run_Call) RunAndReturn(run func(context.Context) error) *MockJobRunner_Run_Call {
+func (_c *MockJobRunner_Run_Call) RunAndReturn(run func(context.Context, ...discovery.QueryOption) error) *MockJobRunner_Run_Call {
 	_c.Call.Return(run)
 	return _c
 }

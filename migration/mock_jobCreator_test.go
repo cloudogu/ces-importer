@@ -5,7 +5,9 @@ package migration
 import (
 	context "context"
 
+	discovery "github.com/cloudogu/ces-exporter/discovery"
 	mock "github.com/stretchr/testify/mock"
+
 	v1 "k8s.io/api/batch/v1"
 )
 
@@ -22,9 +24,16 @@ func (_m *mockJobCreator) EXPECT() *mockJobCreator_Expecter {
 	return &mockJobCreator_Expecter{mock: &_m.Mock}
 }
 
-// createImportJob provides a mock function with given fields: ctx
-func (_m *mockJobCreator) createImportJob(ctx context.Context) (*v1.Job, error) {
-	ret := _m.Called(ctx)
+// createImportJob provides a mock function with given fields: ctx, opts
+func (_m *mockJobCreator) createImportJob(ctx context.Context, opts ...discovery.QueryOption) (*v1.Job, error) {
+	_va := make([]interface{}, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []interface{}
+	_ca = append(_ca, ctx)
+	_ca = append(_ca, _va...)
+	ret := _m.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for createImportJob")
@@ -32,19 +41,19 @@ func (_m *mockJobCreator) createImportJob(ctx context.Context) (*v1.Job, error) 
 
 	var r0 *v1.Job
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context) (*v1.Job, error)); ok {
-		return rf(ctx)
+	if rf, ok := ret.Get(0).(func(context.Context, ...discovery.QueryOption) (*v1.Job, error)); ok {
+		return rf(ctx, opts...)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context) *v1.Job); ok {
-		r0 = rf(ctx)
+	if rf, ok := ret.Get(0).(func(context.Context, ...discovery.QueryOption) *v1.Job); ok {
+		r0 = rf(ctx, opts...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*v1.Job)
 		}
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context) error); ok {
-		r1 = rf(ctx)
+	if rf, ok := ret.Get(1).(func(context.Context, ...discovery.QueryOption) error); ok {
+		r1 = rf(ctx, opts...)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -59,13 +68,21 @@ type mockJobCreator_createImportJob_Call struct {
 
 // createImportJob is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *mockJobCreator_Expecter) createImportJob(ctx interface{}) *mockJobCreator_createImportJob_Call {
-	return &mockJobCreator_createImportJob_Call{Call: _e.mock.On("createImportJob", ctx)}
+//   - opts ...discovery.QueryOption
+func (_e *mockJobCreator_Expecter) createImportJob(ctx interface{}, opts ...interface{}) *mockJobCreator_createImportJob_Call {
+	return &mockJobCreator_createImportJob_Call{Call: _e.mock.On("createImportJob",
+		append([]interface{}{ctx}, opts...)...)}
 }
 
-func (_c *mockJobCreator_createImportJob_Call) Run(run func(ctx context.Context)) *mockJobCreator_createImportJob_Call {
+func (_c *mockJobCreator_createImportJob_Call) Run(run func(ctx context.Context, opts ...discovery.QueryOption)) *mockJobCreator_createImportJob_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context))
+		variadicArgs := make([]discovery.QueryOption, len(args)-1)
+		for i, a := range args[1:] {
+			if a != nil {
+				variadicArgs[i] = a.(discovery.QueryOption)
+			}
+		}
+		run(args[0].(context.Context), variadicArgs...)
 	})
 	return _c
 }
@@ -75,7 +92,7 @@ func (_c *mockJobCreator_createImportJob_Call) Return(_a0 *v1.Job, _a1 error) *m
 	return _c
 }
 
-func (_c *mockJobCreator_createImportJob_Call) RunAndReturn(run func(context.Context) (*v1.Job, error)) *mockJobCreator_createImportJob_Call {
+func (_c *mockJobCreator_createImportJob_Call) RunAndReturn(run func(context.Context, ...discovery.QueryOption) (*v1.Job, error)) *mockJobCreator_createImportJob_Call {
 	_c.Call.Return(run)
 	return _c
 }

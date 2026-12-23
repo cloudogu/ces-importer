@@ -25,6 +25,7 @@ import (
 
 func main() {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	clusterConfig, err := ctrl.GetConfig()
 	if err != nil {
@@ -38,7 +39,7 @@ func main() {
 
 	initLog := func() error {
 		return logging.InitStructuredLogger(
-			logging.WithLevel(cfg.Logging.Level),
+			logging.WithLevel(cfg.Level),
 			logging.WithComponent("ces-importer"),
 			logging.WithFile(logging.PathAppLogFile),
 		)
@@ -48,13 +49,11 @@ func main() {
 		panic(fmt.Errorf("failed to initialize logger: %w", lErr))
 	}
 
-	exportAPIService := exporter.NewServiceFromConfig(
-		cfg.API, cfg.ExcludedDogus...,
-	)
+	exportAPIService := exporter.NewServiceFromConfig(cfg.API, cfg.ExcludedDogus...)
 
 	k8sClientSet, err := importer.CreateK8SClientSet(clusterConfig, cfg.Namespace)
 	if err != nil {
-		panic(fmt.Errorf("failed to create clients for kubernetes: %v", err))
+		panic(fmt.Errorf("failed to create clients for kubernetes: %w", err))
 	}
 
 	systemInfoProvider, err := systeminfo.NewSystemInfoProvider(k8sClientSet.Component, k8sClientSet.Dogu, exportAPIService.SystemInfoService)
@@ -62,7 +61,7 @@ func main() {
 		panic(fmt.Errorf("failed to create systemInfo provider: %w", err))
 	}
 
-	if cfg.Migration.ExecutePreflightCheck {
+	if cfg.ExecutePreflightCheck {
 		preflightExecuter := newPreflightExecuter(exportAPIService.HealthService, exportAPIService.ExportDoguService, systemInfoProvider, k8sClientSet.Secret)
 		preflightExecuter.testSSHConnection = preflightSSH(exportAPIService)
 		err = preflightExecuter.runPreflightCheck(ctx, cfg)
@@ -81,34 +80,34 @@ func main() {
 		panic(fmt.Errorf("failed to create migrator: %w", err))
 	}
 
-	// start migration-loops
-	migrationDone := make(chan struct{})
-	defer close(migrationDone)
+	runUntilShutdown(ctx, cancel, cfg, migrator, k8sClientSet.ConfigMap)
+}
 
-	go func() {
-		if mErr := migration.Run(ctx, cfg.FinalTimestamp, cfg.RegularCron, cfg.ChangeFQDN, migrator, k8sClientSet.ConfigMap); mErr != nil {
-			slog.Error("failed to run migration", "cause", mErr.Error())
-		}
-
-		migrationDone <- struct{}{}
-	}()
-
-	// Wait for interrupt signals to gracefully shut down the server with a timeout of 5 seconds.
+func runUntilShutdown(
+	ctx context.Context, cancel context.CancelFunc, cfg configuration.Coordinator,
+	migrator *migration.Migrator, configMaps migration.ConfigmapClient,
+) {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(quit)
+
+	migrationDone := make(chan struct{})
+	go func() {
+		defer close(migrationDone)
+		err := migration.Run(ctx, cfg.FinalTimestamp, cfg.RegularCron, cfg.ChangeFQDN, migrator, configMaps)
+		if err != nil {
+			slog.Error("failed to run migration", "cause", err.Error())
+		}
+	}()
 
 	<-quit
 	slog.Info("Shutdown ces-importer ...")
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer shutdownCancel()
-
-	// Cancel main context
 	cancel()
 
+	const shutdownTimeout = 5 * time.Second
 	select {
-	case <-shutdownCtx.Done():
-		slog.Info("graceful shutdown-timeout of 5 seconds reached, forcing exit")
+	case <-time.After(shutdownTimeout):
+		slog.Info("graceful shutdown timeout reached, forcing exit", "timeout", shutdownTimeout)
 	case <-migrationDone:
 		slog.Info("Migration has been stopped.")
 	}
@@ -128,25 +127,24 @@ func newTargetInventoryReader(targetResources client.Reader, namespace string) f
 }
 
 func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Client, cfg configuration.Coordinator, initLog migration.LogInitializerFunc, exportAPIService *exporter.Service, systemInfoProvider *systeminfo.Provider) (*migration.Migrator, error) {
-	exportAPIService.MaintenanceModeService.SetMessage(cfg.Migration.MaintenanceModeMessage.Title, cfg.Migration.MaintenanceModeMessage.Text)
+	exportAPIService.SetMessage(cfg.MaintenanceModeMessage.Title, cfg.MaintenanceModeMessage.Text)
 
 	jobService, err := migration.NewJobService(migration.JobServiceDependencies{
 		JobProviderDependencies: migration.JobProviderDependencies{
 			JobContainerConfig: cfg.JobContainer,
 			SSHConfig:          cfg.SSH,
 			APIConfig:          cfg.API,
-			APIKey:             cfg.API.ExporterApiKey,
-			DoguVolumeBasePath: cfg.JobConfig.DoguVolumeBasePath,
+			APIKey:             cfg.ExporterApiKey,
+			DoguVolumeBasePath: cfg.DoguVolumeBasePath,
 			TargetResources:    targetResources,
 			TargetNamespace:    cfg.Namespace,
-			ExcludedDogus:      cfg.ExcludedDogus,
 		},
 		JobClient:    k8sClientSet.Job,
 		PodClient:    k8sClientSet.Pod,
 		GetLogWriter: logging.GetWriter,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create a new job service: %v", err)
+		return nil, fmt.Errorf("failed to create a new job service: %w", err)
 	}
 
 	// Validate Secrets
@@ -200,6 +198,9 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 			plan.Target = importer.NewTargetControl(targetResources, cfg.Namespace, k8sClientSet.DoguControl, plan.Owners, inventory, target.Resources)
 			return plan, nil
 		},
+		ExcludedDogus:          cfg.ExcludedDogus,
+		PlanPVCs:               doguVolumeResizer.PVCPlanner(discovery.New(targetResources), cfg.Namespace),
+		ExportModeValidator:    exportModeValidator,
 		SystemInfoProvider:     systemInfoProvider,
 		SystemInfoValidator:    systemInfoValidator,
 		DoguVolumeResizer:      doguVolumeResizer,

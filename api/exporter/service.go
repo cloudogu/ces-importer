@@ -26,6 +26,7 @@ type APIHost string
 type APIKey string
 type SkipTLSVerification bool
 
+// NewServiceFromConfig applies Dogu exclusions to inventory and export-mode requests.
 func NewServiceFromConfig(cfg configuration.API, excludedDogus ...string) *Service {
 	var options []HTTPClientOption
 

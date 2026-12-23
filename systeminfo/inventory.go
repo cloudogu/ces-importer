@@ -51,8 +51,6 @@ func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, i
 		return fmt.Errorf("read target resource inventory: %w", err)
 	}
 
-	exporterInfo.Resources = source
-	importerInfo.Resources = target
 	excluded := getExcludedDoguNames(v.excludedDogus)
 	sourceDogus, err := indexDogus("source", source, excluded)
 	if err != nil {
@@ -62,11 +60,16 @@ func (v *Validator) validateMultinodeSystem(ctx context.Context, exporterInfo, i
 	if err != nil {
 		return err
 	}
-	return errors.Join(
+	err = errors.Join(
 		v.validateDogus(&migration.SystemInfo{Dogus: targetDogus.v2}, &migration.SystemInfo{Dogus: sourceDogus.v2}),
 		validateComponents(importerInfo, exporterInfo),
 		compareV3Dogus(sourceDogus.v3, targetDogus.v3),
 	)
+	if err == nil {
+		exporterInfo.Resources = source
+		importerInfo.Resources = target
+	}
+	return err
 }
 
 type indexedDogus struct {

@@ -30,12 +30,13 @@ type Component struct {
 
 // SystemInfo contains data on vital data on the exporter side.
 type SystemInfo struct {
+	// Resources holds the Multinode inventory validated for this run.
+	Resources []discovery.Resource
 	// FQDN contains the DNS name of the exporter systeḿ.
 	FQDN string
 	// IsMultinode indicates whether the exporter system is a classic CES or a multinode CES instance.
 	IsMultinode    bool
 	LegacyExporter bool
-	Resources      []discovery.Resource
 	// Dogus contains data on all installed dogus on the exporter side.
 	Dogus []Dogu
 	// Components contain data on all installed components on the exporter side.

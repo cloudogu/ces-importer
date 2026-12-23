@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -165,11 +166,24 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 		return nil, migration.ErrLegacyExporter
 	}
 	if response.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("received unexpected response to %s (wanted %d got %d)",
-			requestUrl, http.StatusOK, response.StatusCode)
+		return result, getResponseError(path, requestUrl, response.StatusCode, responseMsg)
 	}
 
 	return responseMsg, nil
+}
+
+func getResponseError(path, requestURL string, status int, body []byte) error {
+	if path == pathResources {
+		var detail struct {
+			Message string `json:"message"`
+		}
+
+		if json.Unmarshal(body, &detail) == nil && detail.Message != "" {
+			return fmt.Errorf("resource inventory (HTTP %d): %s", status, detail.Message)
+		}
+	}
+
+	return fmt.Errorf("received unexpected response to %s (wanted %d got %d)", requestURL, http.StatusOK, status)
 }
 
 // DoPostRequest creates an HTTP POST request towards the exporter API. Path params will be appended to the given url.

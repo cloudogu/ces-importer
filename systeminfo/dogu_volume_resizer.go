@@ -56,7 +56,7 @@ func NewDoguVolumeResizer(doguClient doguClient, pvcCLient pvcClient, doguDescri
 		doguClient:         doguClient,
 		pvcClient:          pvcCLient,
 		doguDescriptorRepo: doguDescriptorRepo,
-		excludedDogus:      append(excludedDogus, doguNginx),
+		excludedDogus:      slices.Clone(excludedDogus),
 	}
 }
 
@@ -66,7 +66,7 @@ func (d *DoguVolumeResizer) ResizeDogusIfNeeded(ctx context.Context, exporterDog
 	var err error
 	errorsChan := make(chan error, len(exporterDogus))
 
-	excludedDoguNames := getExcludedDoguNames(d.excludedDogus)
+	excludedDoguNames := append(getExcludedDoguNames(d.excludedDogus), getDoguNameWithoutNamespace(doguNginx))
 
 	for _, exporterDogu := range exporterDogus {
 		doguName := getDoguNameWithoutNamespace(exporterDogu.Name)
@@ -156,7 +156,7 @@ func (d *DoguVolumeResizer) resize(ctx context.Context, fullDoguName string, new
 		return fmt.Errorf("dogu %q could not be found: %w", doguName, err)
 	}
 
-	// convert sizeInBytes to a quantitiy
+	// convert sizeInBytes to a quantity
 	minDataVolumeSize := resource.NewQuantity(newSizeInBytes, resource.BinarySI)
 
 	slog.Info(fmt.Sprintf("Resizing dogu %s volume to %s", fullDoguName, minDataVolumeSize.String()))
@@ -175,7 +175,7 @@ func (d *DoguVolumeResizer) resize(ctx context.Context, fullDoguName string, new
 	return nil
 }
 
-// waitForPVCResize waits until the pvc of the dogu has the expected size
+// waitForPVCResize waits until the pvc of the dogu has the expected size or ctx is done
 func (d *DoguVolumeResizer) waitForPVCResize(ctx context.Context, doguName string, requestedMinDataVolumeSize *resource.Quantity) error {
 	retries := 0
 	for {
@@ -184,7 +184,11 @@ func (d *DoguVolumeResizer) waitForPVCResize(ctx context.Context, doguName strin
 			return fmt.Errorf("maximum amount of retries reached for the resize of dogu %q volume", doguName)
 		}
 		// repeat every 10 seconds
-		time.Sleep(time.Duration(waitSecondsBetweenRetries) * time.Second)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("stopped waiting for the resize of dogu %q volume: %w", doguName, ctx.Err())
+		case <-time.After(time.Duration(waitSecondsBetweenRetries) * time.Second):
+		}
 
 		pvc, err := d.pvcClient.Get(ctx, doguName, metav1.GetOptions{})
 		if err != nil {
