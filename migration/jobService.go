@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+
+	"github.com/cloudogu/ces-exporter/discovery"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -176,10 +178,11 @@ func buildJobLabelSelector(jobName string) string {
 // 5. Retrieves and returns the job's logs
 //
 // The method returns an io.ReadCloser containing the job logs if successful,
-// or an error if any step in the process fails
-func (j JobService) Run(ctx context.Context) (err error) {
+// or an error if any step in the process fails.
+// The options restrict which target claims the job mounts.
+func (j JobService) Run(ctx context.Context, opts ...discovery.QueryOption) (err error) {
 	// Create the job specification
-	job, err := j.createImportJob(ctx)
+	job, err := j.createImportJob(ctx, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to create import job: %w", err)
 	}

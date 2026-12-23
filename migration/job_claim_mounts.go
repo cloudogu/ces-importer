@@ -30,8 +30,8 @@ func DiscoverTargetPVCMounts(ctx context.Context, resources client.Reader, names
 	return mounts.volumes, mounts.mounts, err
 }
 
-func (j jobProvider) discoverClaimMounts(ctx context.Context, reserved []corev1.VolumeMount) (volumeMounts, discovery.Inventory, error) {
-	inventory, err := discovery.New(j.targetResources).Inventory(ctx, j.targetNamespace)
+func (j jobProvider) discoverClaimMounts(ctx context.Context, reserved []corev1.VolumeMount, opts ...discovery.QueryOption) (volumeMounts, discovery.Inventory, error) {
+	inventory, err := discovery.New(j.targetResources).Inventory(ctx, j.targetNamespace, opts...)
 	if err != nil {
 		return volumeMounts{}, discovery.Inventory{}, fmt.Errorf("discover target PVCs in namespace %q: %w", j.targetNamespace, err)
 	}

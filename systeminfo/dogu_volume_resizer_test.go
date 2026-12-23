@@ -358,6 +358,22 @@ func Test_defaultDoguVolumeResizer_waitForPVCResize(t *testing.T) {
 
 		require.NoError(t, err)
 	})
+
+	t.Run("should stop waiting when the context is cancelled", func(t *testing.T) {
+		waitSecondsBetweenRetries = 30
+		defer func() {
+			waitSecondsBetweenRetries = defaultWaitSecondsBetweenRetries
+		}()
+		ctx, cancel := context.WithCancel(testCtx)
+		cancel()
+		resizer := &DoguVolumeResizer{pvcClient: newMockPvcClient(t)}
+		requestedDataVolumeSize := resource.MustParse("2Gi")
+
+		err := resizer.waitForPVCResize(ctx, "ldap", &requestedDataVolumeSize)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.ErrorContains(t, err, "ldap")
+	})
 }
 
 func Test_defaultDoguVolumeResizer_ResizeDogusIfNeeded(t *testing.T) {
@@ -561,7 +577,7 @@ func TestNewDoguVolumeResizer(t *testing.T) {
 		assert.Equal(t, mDoguClient, dvr.doguClient)
 		assert.Equal(t, mPvcClient, dvr.pvcClient)
 		assert.Equal(t, mDoguDescriptorDoguRepo, dvr.doguDescriptorRepo)
-		assert.Equal(t, append([]string{"test1", "test2"}, doguNginx), dvr.excludedDogus)
+		assert.Equal(t, []string{"test1", "test2"}, dvr.excludedDogus)
 	})
 }
 

@@ -24,6 +24,26 @@ import (
 
 const testTargetNamespace = "target"
 
+func TestExcludedDoguIsSkippedBeforeMountValidation(t *testing.T) {
+	resources := newTargetReader(t,
+		targetV3Dogu("excluded", "missing-data"),
+		targetV3Dogu("included", "data"), targetPVC("data", nil),
+	)
+	provider := testMountJobProvider(resources, "/target-data")
+	_, err := provider.createImportJob(t.Context())
+	require.ErrorContains(t, err, "missing-data")
+
+	job, err := provider.createImportJob(t.Context(), discovery.WithoutDogus("official/excluded"))
+	require.NoError(t, err)
+	var names []string
+	for _, volume := range job.Spec.Template.Spec.Volumes {
+		if claim := volume.PersistentVolumeClaim; claim != nil {
+			names = append(names, claim.ClaimName)
+		}
+	}
+	require.Equal(t, []string{"data"}, names)
+}
+
 func TestImportJobMountsDiscoveryClaims(t *testing.T) {
 	component, claim := targetComponentWithClaim()
 	workload := &appsv1.Deployment{ObjectMeta: targetMetadata("database")}

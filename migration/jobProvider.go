@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cloudogu/ces-exporter/discovery"
 	"github.com/cloudogu/ces-importer/api/importer"
 	"github.com/cloudogu/ces-importer/configuration"
 	batchv1 "k8s.io/api/batch/v1"
@@ -306,7 +307,8 @@ type jobProvider struct {
 	doguVolumeBasePath string
 }
 
-func (j jobProvider) createImportJob(ctx context.Context) (*batchv1.Job, error) {
+// createImportJob builds the job with the target claims that discovery selects under opts.
+func (j jobProvider) createImportJob(ctx context.Context, opts ...discovery.QueryOption) (*batchv1.Job, error) {
 	slog.Debug("Creating import job")
 
 	backoffLimit := int32(0) // Allow no retries for the job before failing the job
@@ -316,7 +318,7 @@ func (j jobProvider) createImportJob(ctx context.Context) (*batchv1.Job, error) 
 	tlsCAVolumeMount := createApiTlsCaMount(j.apiConfig.TLSCertificateConfigMapName, "/etc/custom-certs/exporter")
 	reservedMounts := collectVolumeMounts(jobConfigVolumeMount, sshKeyVolumeMount, tlsCAVolumeMount)
 
-	claimMounts, inventory, err := j.discoverClaimMounts(ctx, reservedMounts.mounts)
+	claimMounts, inventory, err := j.discoverClaimMounts(ctx, reservedMounts.mounts, opts...)
 	if err != nil {
 		return nil, err
 	}

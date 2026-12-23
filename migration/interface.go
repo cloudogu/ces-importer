@@ -3,6 +3,8 @@ package migration
 import (
 	"context"
 	"io"
+
+	"github.com/cloudogu/ces-exporter/discovery"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,7 +19,7 @@ type jobClient interface {
 }
 
 type jobCreator interface {
-	createImportJob(ctx context.Context) (*batchv1.Job, error)
+	createImportJob(ctx context.Context, opts ...discovery.QueryOption) (*batchv1.Job, error)
 }
 
 type streamer interface {

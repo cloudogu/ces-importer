@@ -1,8 +1,12 @@
 package exporter
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/cloudogu/ces-importer/configuration"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +49,7 @@ func TestSystemInfoClient_GetResources(t *testing.T) {
 		api := newMockApiClient(t)
 		api.EXPECT().DoGetRequest(testCtx, "/v2/resources").Return([]byte(`[
 			{"ownerType":"dogu","ownerName":"modern","category":"doguv3","version":"1.0.0",
+			 "pvcs":[{"pvcName":"data","capacityBytes":21474836480}],
 			 "workloads":[{"kind":"Deployment","name":"modern","desiredReplicas":0}]}
 		]`), nil)
 
@@ -52,6 +57,8 @@ func TestSystemInfoClient_GetResources(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, resources, 1)
+		require.Len(t, resources[0].PVCs, 1)
+		require.Equal(t, int64(20<<30), resources[0].PVCs[0].CapacityBytes)
 		require.NotNil(t, resources[0].Workloads)
 		require.Len(t, *resources[0].Workloads, 1)
 		replicas := (*resources[0].Workloads)[0].DesiredReplicas
@@ -171,4 +178,30 @@ func TestSystemInfoClient_GetSystemInfo(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "failed to parse system info response:")
 	})
+}
+
+func TestPVCInventoryRequests(t *testing.T) {
+	excluded := []string{"official/backup", "monitoring"}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, excluded, r.URL.Query()["excludeDogu"])
+		switch r.URL.Path {
+		case exporterBasePath + pathResources:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"message":"ambiguous PVC data-nexus-0"}`))
+		case exporterBasePath + pathExportMode:
+			_, _ = w.Write([]byte(`{"isActive":false,"reason":"missing PVC data-nexus-0"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	service := NewServiceFromConfig(configuration.API{
+		ExporterHost:   strings.TrimPrefix(server.URL, "https://"),
+		ExporterApiKey: "key",
+		SkipTLSVerify:  true,
+	}, excluded...)
+	_, err := service.GetResources(t.Context())
+	require.ErrorContains(t, err, "ambiguous PVC data-nexus-0")
+	_, err = service.GetExportMode(t.Context())
+	require.ErrorContains(t, err, "missing PVC data-nexus-0")
 }

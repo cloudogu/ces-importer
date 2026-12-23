@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/cloudogu/ces-exporter/discovery"
 )
 
 type ExportModeValidator interface {
@@ -20,6 +22,9 @@ type SystemInfoProvider interface {
 type SystemInfoValidator interface {
 	Validate(ctx context.Context, exporterInfo *SystemInfo, importerInfo *SystemInfo) error
 }
+
+// PVCPlanner checks the complete inventory without writing and returns the V2 work for this run.
+type PVCPlanner func(context.Context, []discovery.Resource) (func(context.Context) error, error)
 
 type DoguVolumeResizer interface {
 	ResizeDogusIfNeeded(ctx context.Context, exporterDogus []Dogu, importerDogus []Dogu) error
@@ -45,8 +50,9 @@ type BlueprintStarter interface {
 	StartBlueprint(ctx context.Context) error
 }
 
+// JobRunner runs the import job. The options restrict which target claims it mounts.
 type JobRunner interface {
-	Run(ctx context.Context) error
+	Run(ctx context.Context, opts ...discovery.QueryOption) error
 }
 
 type MaintenanceModeHandler interface {
@@ -61,6 +67,8 @@ type MailSender interface {
 type LogInitializerFunc func() error
 
 type Migrator struct {
+	planPVCs               PVCPlanner
+	excludedDogus          []string
 	exportModeValidator    ExportModeValidator
 	systemInfoProvider     SystemInfoProvider
 	systemInfoValidator    SystemInfoValidator
@@ -77,6 +85,8 @@ type Migrator struct {
 }
 
 type MigratorDependencies struct {
+	PlanPVCs      PVCPlanner
+	ExcludedDogus []string
 	ExportModeValidator
 	SystemInfoProvider
 	SystemInfoValidator
@@ -94,6 +104,8 @@ type MigratorDependencies struct {
 
 func NewMigrator(dependencies MigratorDependencies) *Migrator {
 	return &Migrator{
+		planPVCs:               dependencies.PlanPVCs,
+		excludedDogus:          dependencies.ExcludedDogus,
 		exportModeValidator:    dependencies.ExportModeValidator,
 		systemInfoProvider:     dependencies.SystemInfoProvider,
 		systemInfoValidator:    dependencies.SystemInfoValidator,
@@ -137,23 +149,58 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 	// An inventory failure must leave the target workloads in their current state.
 	skipRestore = exporterInfo.IsMultinode
 
+	resize, err := m.prepareVolumes(ctx, exporterInfo)
+	if err != nil {
+		return err
+	}
+
+	skipRestore = false
+
+	// Classic sources keep mounting all target claims.
+	var claimOptions []discovery.QueryOption
+	if exporterInfo.IsMultinode && len(m.excludedDogus) > 0 {
+		claimOptions = append(claimOptions, discovery.WithoutDogus(m.excludedDogus...))
+	}
+	return m.runImport(ctx, resize, claimOptions...)
+}
+
+// prepareVolumes validates both systems and plans any required changes before stopping the blueprint.
+func (m Migrator) prepareVolumes(ctx context.Context, exporterInfo *SystemInfo) (func(context.Context) error, error) {
 	importerInfo, err := m.systemInfoProvider.GetImporterSystemInfo(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to get system-info from importer: %w", err)
+		return nil, fmt.Errorf("failed to get system-info from importer: %w", err)
 	}
 
 	err = m.systemInfoValidator.Validate(ctx, exporterInfo, importerInfo)
 	if err != nil {
-		return fmt.Errorf("failed to validate system info: %w", err)
+		return nil, fmt.Errorf("failed to validate system info: %w", err)
 	}
-	skipRestore = false
 
-	err = m.blueprintStopper.StopBlueprint(ctx)
+	if !exporterInfo.IsMultinode {
+		return func(ctx context.Context) error {
+			return m.doguVolumeResizer.ResizeDogusIfNeeded(ctx, exporterInfo.Dogus, importerInfo.Dogus)
+		}, nil
+	}
+
+	if m.planPVCs == nil {
+		return nil, errors.New("missing Multinode PVC planner")
+	}
+
+	resize, err := m.planPVCs(ctx, exporterInfo.Resources)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check PVC capacities: %w", err)
+	}
+
+	return resize, nil
+}
+
+func (m Migrator) runImport(ctx context.Context, resize func(context.Context) error, claimOptions ...discovery.QueryOption) error {
+	err := m.blueprintStopper.StopBlueprint(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to stop blueprint: %w", err)
 	}
 
-	err = m.doguVolumeResizer.ResizeDogusIfNeeded(ctx, exporterInfo.Dogus, importerInfo.Dogus)
+	err = resize(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to resize dogu-volumes: %w", err)
 	}
@@ -169,19 +216,19 @@ func (m Migrator) RunMigration(ctx context.Context) (err error) {
 		}
 	}
 
-	if isFinalMigration {
+	if IsFinalMigration(ctx) {
 		err = m.maintenanceModeHandler.Enable(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to enable maintenance mode: %w", err)
 		}
 	}
 
-	err = m.jobRunner.Run(ctx)
+	err = m.jobRunner.Run(ctx, claimOptions...)
 	if err != nil {
 		return fmt.Errorf("failed to run migration job: %w", err)
 	}
 
-	return
+	return nil
 }
 
 func (m Migrator) cleanup(ctx context.Context, startTime time.Time, isFinalMigration, skipRestore bool, runError error, runPanic any) error {
