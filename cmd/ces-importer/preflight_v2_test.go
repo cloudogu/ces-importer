@@ -13,10 +13,14 @@ import (
 )
 
 func TestPreflightCandidates(t *testing.T) {
-	for _, available := range []string{"cas", "k8s-lop-idp", "neither"} {
+	for _, available := range []string{"cas", "lop-idp", "neither"} {
 		t.Run(available, func(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.HandleFunc("GET /ces-exporter/v2/export/{type}/{name}", func(w http.ResponseWriter, r *http.Request) {
+				if r.PathValue("type") == "component" && r.PathValue("name") != "lop-idp" {
+					http.NotFound(w, r)
+					return
+				}
 				fmt.Fprintf(w, `[{"ownerType":%q,"ownerName":%q,"pvcName":"data","endpointId":"deployment.web","sourcePath":"/export/data"}]`, r.PathValue("type"), r.PathValue("name"))
 			})
 			mux.HandleFunc("POST /ces-exporter/v2/export/{type}/{name}/deployment.web", func(w http.ResponseWriter, r *http.Request) {

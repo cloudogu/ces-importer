@@ -166,7 +166,7 @@ func preflightSSH(api *exporter.Service) testSSHConnection {
 
 func checkCandidates(ctx context.Context, api *exporter.ExportDoguService, dial func(int) error) error {
 	var failures error
-	for _, owner := range []discovery.Owner{{Type: discovery.OwnerDogu, Name: "cas"}, {Type: discovery.OwnerComponent, Name: "k8s-lop-idp"}} {
+	for _, owner := range []discovery.Owner{{Type: discovery.OwnerDogu, Name: "cas"}, {Type: discovery.OwnerComponent, Name: "lop-idp"}} {
 		entries, err := api.Exports(ctx, owner)
 		if err == nil && len(entries) == 0 {
 			err = fmt.Errorf("no SSH endpoint")
