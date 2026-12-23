@@ -130,7 +130,7 @@ func dialSSH(ctx context.Context, cfg configuration.Coordinator, secretClient se
 		Timeout:         5 * time.Second,
 	}
 
-	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:%s", cfg.API.ExporterHost, port), config)
+	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:%s", cfg.ExporterHost, port), config)
 	if err != nil {
 		return fmt.Errorf("could not open ssh connection to exporter: %w", err)
 	}

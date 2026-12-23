@@ -53,7 +53,7 @@ func NewImportExecuter(cfg configuration.Job, apiService *exporter.Service, k8sC
 
 	return &ImportExecuter{
 		configSyncer: cs,
-		namespace:    cfg.General.Namespace,
+		namespace:    cfg.Namespace,
 		api:          apiService,
 		dataSyncer:   ds,
 		fqdnChanger:  fc,
@@ -65,7 +65,7 @@ func (j ImportExecuter) Start(ctx context.Context) error {
 	var syncError error
 
 	if j.plan != nil {
-		if err := j.dataSyncer.SyncPlan(ctx, *j.plan, j.api.Select); err != nil {
+		if err := j.SyncPlan(ctx, *j.plan, j.api.Select); err != nil {
 			return err
 		}
 		for _, owner := range j.plan.Owners {
@@ -80,7 +80,7 @@ func (j ImportExecuter) Start(ctx context.Context) error {
 				return fmt.Errorf("configuration for %s %s: %w", owner.Type, owner.Name, err)
 			}
 		}
-	} else if err := j.dataSyncer.SyncData(ctx); err != nil {
+	} else if err := j.SyncData(ctx); err != nil {
 		syncError = errors.Join(syncError, err)
 	} else {
 		slog.Info("Dogu data has been synced successfully.")
