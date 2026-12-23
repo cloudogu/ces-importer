@@ -173,9 +173,6 @@ func (c *Client) DoGetRequest(ctx context.Context, path string) (result []byte, 
 
 func getResponseError(path, requestURL string, status int, body []byte) error {
 	if path == pathResources {
-		if status == http.StatusNotFound {
-			return ErrResourceInventoryUnavailable
-		}
 		var detail struct {
 			Message string `json:"message"`
 		}

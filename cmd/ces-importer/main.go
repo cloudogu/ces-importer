@@ -63,7 +63,6 @@ func main() {
 
 	if cfg.ExecutePreflightCheck {
 		preflightExecuter := newPreflightExecuter(exportAPIService.HealthService, exportAPIService.ExportDoguService, systemInfoProvider, k8sClientSet.Secret)
-		preflightExecuter.testSSHConnection = preflightSSH(exportAPIService, dialSSH)
 		err = preflightExecuter.runPreflightCheck(ctx, cfg)
 		if err != nil {
 			panic(fmt.Errorf("preflight check failed: %w", err))
