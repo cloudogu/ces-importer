@@ -49,3 +49,37 @@ func TestApplyOwner(t *testing.T) {
 	require.Empty(t, cleared.Spec.MappedValues)
 	require.Empty(t, cleared.Spec.Values.Raw)
 }
+
+func TestApplyOwnerRejectsInvalidConfiguration(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, doguv3.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
+	legacy := &doguv3.Dogu{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Namespace: "target"}}
+	target := fake.NewClientBuilder().WithScheme(scheme).WithObjects(legacy).Build()
+	component := discovery.Owner{Type: discovery.OwnerComponent, Name: "db", Category: discovery.Component}
+	dogu := discovery.Owner{Type: discovery.OwnerDogu, Name: "legacy", Category: discovery.DoguV3}
+	for _, tc := range []struct {
+		name, body, failure string
+		owner               discovery.Owner
+	}{
+		{"missing resources", "{}", "incomplete owner", component},
+		{"empty resources", `{"resources":[]}`, "", component},
+		{"unsupported kind", `{"resources":[{"kind":"Deployment","name":"db"}]}`, "Deployment db", component},
+		{"invalid config map", `{"resources":[{"kind":"ConfigMap","name":"db","data":42}]}`, "ConfigMap db", component},
+		{"untyped secret", `{"resources":[{"kind":"Secret","name":"db"}]}`, "Secret db", component},
+		{"invalid secret", `{"resources":[{"kind":"Secret","name":"db","type":"Opaque","data":42}]}`, "Secret db", component},
+		{"wrong Dogu version", `{"resources":[],"doguValues":{}}`, "patch Dogu legacy", dogu},
+		{"missing Dogu", `{"resources":[],"doguValues":{}}`, "patch Dogu missing", discovery.Owner{Type: discovery.OwnerDogu, Name: "missing", Category: discovery.DoguV3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg OwnerConfiguration
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &cfg))
+			err := ApplyOwner(t.Context(), target, "target", tc.owner, cfg)
+			if tc.failure == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.failure)
+		})
+	}
+}

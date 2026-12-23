@@ -171,33 +171,7 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 	}
 
 	return migration.NewMigrator(migration.MigratorDependencies{
-		PreparePlan: func(ctx context.Context, info, target *migration.SystemInfo) (*migration.Plan, error) {
-			if !info.IsMultinode || info.LegacyExporter {
-				if info.LegacyExporter {
-					selected, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithCategories(discovery.DoguV3, discovery.Component), discovery.WithoutDogus(cfg.ExcludedDogus...))
-					if err != nil {
-						return nil, err
-					}
-					if len(selected.Owners) > 0 {
-						return nil, fmt.Errorf("legacy exporter cannot migrate V3 dogus or stateful components")
-					}
-				}
-				return nil, exportModeValidator.Validate(ctx)
-			}
-			if err := exportAPIService.ValidateActive(ctx); err != nil {
-				return nil, err
-			}
-			inventory, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithoutDogus(cfg.ExcludedDogus...))
-			if err != nil {
-				return nil, err
-			}
-			plan, err := migration.BuildPlan(ctx, inventory, target.Resources, info.Resources, exportAPIService.Exports)
-			if err != nil {
-				return nil, err
-			}
-			plan.Target = importer.NewTargetControl(targetResources, cfg.Namespace, k8sClientSet.DoguControl, plan.Owners, inventory, target.Resources)
-			return plan, nil
-		},
+		PreparePlan:            newPlanPreparer(targetResources, cfg.General, k8sClientSet.DoguControl, exportAPIService, exportModeValidator),
 		ExcludedDogus:          cfg.ExcludedDogus,
 		PlanPVCs:               doguVolumeResizer.PVCPlanner(discovery.New(targetResources), cfg.Namespace),
 		ExportModeValidator:    exportModeValidator,
@@ -214,4 +188,34 @@ func createMigrator(k8sClientSet importer.K8sClients, targetResources client.Cli
 		MailSender:             mailSender,
 		LogInitializerFunc:     initLog,
 	}), nil
+}
+
+func newPlanPreparer(targetResources client.Client, cfg configuration.General, doguControl *importer.DoguControl, exportAPIService *exporter.Service, exportModeValidator migration.ExportModeValidator) migration.PreparePlan {
+	return func(ctx context.Context, info, target *migration.SystemInfo) (*migration.Plan, error) {
+		if !info.IsMultinode || info.LegacyExporter {
+			if info.LegacyExporter {
+				selected, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithCategories(discovery.DoguV3, discovery.Component), discovery.WithoutDogus(cfg.ExcludedDogus...))
+				if err != nil {
+					return nil, err
+				}
+				if len(selected.Owners) > 0 {
+					return nil, fmt.Errorf("legacy exporter cannot migrate V3 dogus or stateful components")
+				}
+			}
+			return nil, exportModeValidator.Validate(ctx)
+		}
+		if err := exportAPIService.ValidateActive(ctx); err != nil {
+			return nil, err
+		}
+		inventory, err := discovery.New(targetResources).Inventory(ctx, cfg.Namespace, discovery.WithoutDogus(cfg.ExcludedDogus...))
+		if err != nil {
+			return nil, err
+		}
+		plan, err := migration.BuildPlan(ctx, inventory, target.Resources, info.Resources, exportAPIService.Exports)
+		if err != nil {
+			return nil, err
+		}
+		plan.Target = importer.NewTargetControl(targetResources, cfg.Namespace, doguControl, plan.Owners, inventory, target.Resources)
+		return plan, nil
+	}
 }

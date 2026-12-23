@@ -51,3 +51,23 @@ func TestResourcePVCs(t *testing.T) {
 	require.NoError(t, validateResourcePVCs(source, target))
 	require.ErrorContains(t, validateResourcePVCs(source, discovery.Inventory{}), "component idp")
 }
+
+func TestBuildPlanUsesQualifiedDoguName(t *testing.T) {
+	owner := discovery.Owner{Type: discovery.OwnerDogu, Name: "nexus", Category: discovery.DoguV3}
+	key := discovery.ClaimKey{OwnerType: owner.Type, OwnerName: owner.Name, PVCName: "data"}
+	entry := Export{ClaimKey: key, EndpointID: "db", SourcePath: "/data"}
+	inventory := discovery.Inventory{Owners: []discovery.Owner{owner}, Claims: []discovery.Claim{{ClaimKey: key}}}
+	resources := []discovery.Resource{{Owner: owner, DoguName: "official/nexus"}}
+	_, err := BuildPlan(t.Context(), inventory, resources, nil, func(context.Context, discovery.Owner) ([]Export, error) {
+		return nil, context.DeadlineExceeded
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	plan, err := BuildPlan(t.Context(), inventory, resources, nil, func(context.Context, discovery.Owner) ([]Export, error) {
+		return []Export{entry}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []Transfer{{Export: entry, DoguName: "official/nexus"}}, plan.Transfers)
+	require.NoError(t, entry.Validate(owner))
+	entry.SourcePath = "/data/../elsewhere"
+	require.ErrorContains(t, entry.Validate(owner), "invalid export")
+}
